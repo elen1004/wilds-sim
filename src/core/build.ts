@@ -6,6 +6,8 @@ import type {
 } from "../data/schema.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import type { OwnedTalisman, SlotKind } from "../data/talismans.ts";
+import type { PoolIndex } from "./talismanPool.ts";
+import { makePoolIndex } from "./talismanPool.ts";
 
 /** 슬롯 순서(큰 것부터)대로 끼운 장식주 id. 빈 슬롯은 null */
 export type DecoList = (number | null)[];
@@ -42,6 +44,8 @@ export type GameIndex = {
   weapon: Map<number, Weapon>;
   /** 시리즈/그룹 스킬 id → 발동 조건 */
   bonus: Map<number, PieceBonus>;
+  /** 감정 호석 생성표 */
+  pool: PoolIndex;
 };
 
 export function makeIndex(data: GameData): GameIndex {
@@ -59,6 +63,7 @@ export function makeIndex(data: GameData): GameIndex {
     charm: byId(data.charms),
     weapon: byId(data.weapons),
     bonus,
+    pool: makePoolIndex(data.talismanPool),
   };
 }
 

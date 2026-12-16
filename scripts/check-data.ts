@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { ARMOR_PARTS } from "../src/data/schema.ts";
 import type { GameData, SkillKind, SkillLevel } from "../src/data/schema.ts";
 import { importTalismanExport, talismanKey } from "../src/data/talismans.ts";
+import { makePoolIndex, possibleRarities } from "../src/core/talismanPool.ts";
 import { canTranscend, TRANSCEND_CAP, transcendSlots } from "../src/data/transcend.ts";
 
 /** 사용자가 알려준 한계돌파 예시 + 규칙에서 바로 나오는 경우 */
@@ -134,6 +135,16 @@ export function checkGameData(data: GameData): string[] {
   for (const part of ARMOR_PARTS) {
     if (!data.armor.some((a) => a.part === part && a.rank === "high")) errors.push(`상위 ${part} 방어구 없음`);
   }
+  // 감정 호석 생성표: R5~R8 틀이 모두 있고, 묶음·스킬이 맞다
+  const pool = data.talismanPool;
+  if (!pool) errors.push("감정 호석 생성표 없음");
+  else {
+    const rarities = [...new Set(pool.templates.map((t) => t.rarity))].sort().join();
+    if (rarities !== "5,6,7,8") errors.push(`감정 호석 생성표 레어도 ${rarities} (5~8 예상)`);
+    const groupIds = new Set(pool.groups.map((g) => g.id));
+    for (const t of pool.templates) for (const g of t.groups) if (g !== 0 && !groupIds.has(g)) errors.push(`호석 틀의 묶음 ${g} 없음`);
+    for (const g of pool.groups) checkSkills(`호석 생성표 묶음 ${g.id}`, g.skills, ["armor", "weapon"]);
+  }
   return errors;
 }
 
@@ -163,6 +174,11 @@ async function main(): Promise<void> {
     console.log(`  문제: 오류 ${errs.length}건, 경고 ${warns.length}건`);
     for (const p of [...errs, ...warns].slice(0, 20)) console.log(`  [${p.severity}] 상자 ${p.box + 1}: ${p.message}`);
     if (errs.length) errors.push(...errs.map((p) => p.message));
+    // 실제 호석이 모두 생성표에 있는 조합인지 (생성표 해석 확인)
+    const px = makePoolIndex(data.talismanPool);
+    const off = result.talismans.filter((t) => !possibleRarities(px, t).includes(t.rarity));
+    console.log(`  감정 호석 생성표 대조: ${result.talismans.length - off.length}/${result.talismans.length} 개 일치`);
+    for (const t of off.slice(0, 10)) console.log(`  [생성표에 없음] R${t.rarity} ${JSON.stringify(t.skills)} ${JSON.stringify(t.slots)}`);
   }
 
   if (errors.length) process.exitCode = 1;

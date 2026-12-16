@@ -6,6 +6,7 @@ import { decodeShare, shareCodeFromHash } from "./core/share.ts";
 import { Builder } from "./ui/Builder.tsx";
 import { Inventory } from "./ui/Inventory.tsx";
 import { Search } from "./ui/Search.tsx";
+import { Talismans } from "./ui/Talismans.tsx";
 import { IncomingCard, ProfileBar } from "./ui/ProfileBar.tsx";
 import type { Incoming } from "./ui/ProfileBar.tsx";
 import { useProfiles } from "./ui/useProfiles.ts";
@@ -46,12 +47,16 @@ export function App() {
         <a href="https://docs.wilds.mhdb.io/" target="_blank" rel="noreferrer">
           MHDB
         </a>
+        {" · 감정 호석 생성표 "}
+        <a href="https://github.com/dzxrly/MHWS-in-json" target="_blank" rel="noreferrer">
+          MHWS-in-json
+        </a>
       </footer>
     </div>
   );
 }
 
-type View = "builder" | "search" | "inventory";
+type View = "builder" | "search" | "talismans" | "inventory";
 
 function Main({ ix }: { ix: GameIndex }) {
   const api = useProfiles();
@@ -106,6 +111,9 @@ function Main({ ix }: { ix: GameIndex }) {
         <button type="button" role="tab" aria-selected={view === "search"} onClick={() => setView("search")}>
           탐색
         </button>
+        <button type="button" role="tab" aria-selected={view === "talismans"} onClick={() => setView("talismans")}>
+          호석
+        </button>
         <button type="button" role="tab" aria-selected={view === "inventory"} onClick={() => setView("inventory")}>
           {api.active.name}의 장비
         </button>
@@ -114,6 +122,8 @@ function Main({ ix }: { ix: GameIndex }) {
         <Builder ix={ix} profile={api.active} updateProfile={api.updateActive} goInventory={() => setView("inventory")} />
       ) : view === "search" ? (
         <Search ix={ix} profile={api.active} goBuilder={() => setView("builder")} />
+      ) : view === "talismans" ? (
+        <Talismans ix={ix} profile={api.active} update={api.updateActive} goSearch={() => setView("search")} />
       ) : (
         <Inventory ix={ix} profile={api.active} update={api.updateActive} />
       )}

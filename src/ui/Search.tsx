@@ -5,15 +5,15 @@ import type { Build, GameIndex } from "../core/build.ts";
 import { PART_LABEL, emptyBuild, summarize } from "../core/build.ts";
 import type { Profile } from "../core/profile.ts";
 import type { ExtraSkill, Requirement, SearchHit, SearchOutput } from "../core/search.ts";
-import type { ArmorPart, GameData } from "../data/schema.ts";
+import type { ArmorPart } from "../data/schema.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import { BUILD_KEY, applyProfile } from "./Builder.tsx";
 import type { PickerItem } from "./Picker.tsx";
 import { Picker } from "./Picker.tsx";
-import { SearchClient } from "./searchClient.ts";
+import { getSearchClient } from "./searchClient.ts";
 import { usePersistentState } from "./usePersistentState.ts";
 
-type SearchSettings = {
+export type SearchSettings = {
   required: Requirement[];
   includeCrafted: boolean;
   /** 빌더에서 고른 방어구 부위를 그대로 쓰기 */
@@ -21,18 +21,8 @@ type SearchSettings = {
   excluded: number[];
 };
 
-const SETTINGS_KEY = "wildssim.search.v1";
-const defaultSettings = (): SearchSettings => ({ required: [], includeCrafted: true, fixParts: [], excluded: [] });
-
-// Worker 는 한 번만 띄워 두고 화면을 오가도 계속 쓴다 (HiGHS 를 다시 불러오지 않게)
-let client: { data: GameData; c: SearchClient } | null = null;
-function getClient(data: GameData): SearchClient {
-  if (client?.data !== data) {
-    client?.c.dispose();
-    client = { data, c: new SearchClient(data) };
-  }
-  return client.c;
-}
+export const SETTINGS_KEY = "wildssim.search.v1";
+export const defaultSettings = (): SearchSettings => ({ required: [], includeCrafted: true, fixParts: [], excluded: [] });
 
 type Props = { ix: GameIndex; profile: Profile; goBuilder: () => void };
 
@@ -84,7 +74,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
     setError(null);
     if (kind === "extra") setExtra({ done: 0, total: 0, found: [] });
     try {
-      const c = getClient(ix.data);
+      const c = getSearchClient(ix.data);
       if (kind === "search") {
         const out = await c.search(requestInput());
         if (my === ticket.current) setResult(out);

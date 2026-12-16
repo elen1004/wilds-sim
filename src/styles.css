@@ -194,3 +194,19 @@ input:not([type="checkbox"]), textarea { background: var(--panel-2); border: 1px
 .hit-armor .link { margin-left: auto; font-size: 0.8rem; }
 .tag.transcend { color: var(--accent); }
 .warn { color: var(--accent); }
+
+/* ---- 호석 (M3.5) ---- */
+.talisman-view { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; align-items: start; }
+.targets { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.targets li { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.targets li.on { border-color: var(--accent); }
+.targets label { display: flex; gap: 6px; align-items: baseline; flex: 1; flex-wrap: wrap; cursor: pointer; }
+.save-target { display: flex; gap: 6px; flex-wrap: wrap; }
+.save-target input { flex: 1; min-width: 160px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+.rank-list, .needed-list { padding-left: 22px; display: grid; gap: 8px; margin: 8px 0; }
+.rank-list li.fail { color: var(--muted); }
+.cleanup-list { list-style: none; padding: 0; display: grid; gap: 6px; font-size: 0.92rem; }
+.judge ul { list-style: none; padding: 0; display: grid; gap: 4px; }
+.judge li.better strong { color: var(--group); }
+.judge li.worse { color: var(--muted); }
+progress { width: 100%; }

@@ -143,6 +143,17 @@ export type Weapon = {
   extra: Record<string, unknown>;
 };
 
+/**
+ * 감정 호석 생성표 (게임 데이터 RandomAmulet* 표, scripts/talisman-pool.ts).
+ * 호석 하나 = 틀 하나: 스킬 1~3을 각각 정해진 묶음에서 하나씩 뽑고(0 = 스킬 없음), 슬롯은 틀에 정해져 있다.
+ */
+export type TalismanPool = {
+  source: string;
+  /** 묶음 번호 → 그 묶음에서 나올 수 있는 스킬·레벨 */
+  groups: { id: number; skills: SkillLevel[] }[];
+  templates: { rarity: number; groups: number[]; slots: { kind: "weapon" | "armor"; size: number }[] }[];
+};
+
 export type GameData = {
   meta: {
     source: "MHDB (wilds.mhdb.io)";
@@ -159,4 +170,5 @@ export type GameData = {
   decorations: Decoration[];
   charms: CraftedCharm[];
   weapons: Weapon[];
+  talismanPool: TalismanPool;
 };

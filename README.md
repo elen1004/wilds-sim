@@ -75,6 +75,19 @@ npm test              # 계산 테스트 + 게임 화면 비교
 
 코드: `src/core/search.ts`(모델·탐색), `src/core/highs.ts`, `src/worker/searchWorker.ts`, `src/ui/Search.tsx`.
 
+## 호석 (M3.5)
+
+"호석" 탭. 목표 빌드 = 무기 + 원하는 스킬 ("지금 탐색 조건"은 늘 들어 있고, 이름을 붙여 여러 개 저장할 수 있어요).
+- **내 호석 순위**: 보유 호석을 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때, 목표를 맞추는지와 남는 슬롯으로 줄을 세워요. 감정 호석 없이(제작 호석만) 맞췄을 때보다 몇 슬롯 이득인지도 보여줘요. 목표와 관계있는 스킬·슬롯이 같은 호석은 한 번만 계산해요.
+- **필요 호석 찾기**: 목표를 완성하려면 호석에 무엇이 붙어야 하는지, 얻기 쉬운 것(스킬 레벨 합·슬롯이 작은 것)부터. 감정 호석 생성표로 실제로 나올 수 있는 조합만 찾고, 나오는 레어도와 틀 수를 함께 보여줘요.
+- **새 호석 판정**: 방금 감정한 호석을 넣으면 목표마다 "더 좋아요 / 지금 최선과 같아요 / 못 미쳐요". 바로 내 호석에 넣을 수 있어요.
+- **호석 정리**: 다른 호석에 완전히 밀리는 호석(스킬·레벨·슬롯이 모두 같거나 낮음)과 완전 중복. 생성표와 맞지 않는 호석(입력 실수)도 보여줘요.
+- 직접 입력할 때도 생성표와 대조해서 "생성표에 없는 조합 / 이 조합은 R6 에서 나와요" 경고를 해요.
+
+감정 호석 생성표: 게임 데이터 추출본 [MHWS-in-json](https://github.com/dzxrly/MHWS-in-json) (MIT) 의 `RandomAmuletPtTable`·`RandomAmuletLotSkillTable`·`RandomAmuletAccSlot`·`AmuletData` 를 `scripts/talisman-pool.ts` 가 정리해요 (커밋 고정). 호석 하나 = 틀 하나: 스킬 1~3을 각각 정해진 묶음에서 하나씩 뽑고, 슬롯은 틀에 정해져 있어요. 실제 호석 960개가 모두 이 표와 레어도까지 맞아요 (`npm run data:check -- talismans.json` 으로 확인). 틀별 확률은 표에 없어서 보여주지 않아요.
+
+코드: `src/core/talismanPool.ts`(생성표 판정), `src/core/talismanTools.ts`(정리·순위·판정), `src/core/search.ts` 의 `neededTalismans`(역탐색), `src/ui/Talismans.tsx`.
+
 ## 게임 데이터 (M0)
 
 ```powershell

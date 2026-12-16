@@ -4,6 +4,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fetchTalismanPool } from "./talisman-pool.ts";
 
 const BASE = "https://wilds.mhdb.io";
 const LOCALES = ["ko", "en"] as const;
@@ -34,6 +35,8 @@ async function main(): Promise<void> {
       console.log(`  ${locale}/${endpoint}: ${data.length}개`);
     }
   }
+
+  await fetchTalismanPool();
 
   await writeFile(
     join(RAW_DIR, "version.json"),

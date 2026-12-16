@@ -11,6 +11,7 @@ import { WEAPON_KIND_KO } from "../data/schema.ts";
 import { Picker } from "./Picker.tsx";
 import { SPECIAL_LABEL, slotMark, slotsText, talismanLabel } from "./labels.ts";
 import { matches } from "./search.ts";
+import { possibleRarities } from "../core/talismanPool.ts";
 
 type Props = { ix: GameIndex; profile: Profile; update: (fn: (p: Profile) => Profile) => void };
 
@@ -135,8 +136,22 @@ type Row = { skillId: number | null; level: number };
 const emptyRows = (): Row[] => [{ skillId: null, level: 1 }, { skillId: null, level: 1 }, { skillId: null, level: 1 }];
 const SLOT_CHOICES: { kind: SlotKind; size: number }[] = [1, 2, 3].flatMap((size) => [{ kind: "armor" as const, size }, { kind: "weapon" as const, size }]);
 
-/** 감정할 때마다 폰으로 바로 넣는 입력 칸: 레어도 → 스킬·레벨 → 슬롯 → 추가 */
-function TalismanQuickAdd({ ix, onAdd }: { ix: GameIndex; onAdd: (t: OwnedTalisman) => void }) {
+/**
+ * 감정할 때마다 폰으로 바로 넣는 입력 칸: 레어도 → 스킬·레벨 → 슬롯 → 추가.
+ * 호석 탭의 "새 호석 판정"에서도 쓴다 (submitLabel, keep).
+ */
+export function TalismanQuickAdd({
+  ix,
+  onAdd,
+  submitLabel = "호석 추가",
+  keep = false,
+}: {
+  ix: GameIndex;
+  onAdd: (t: OwnedTalisman) => void;
+  submitLabel?: string;
+  /** 누른 뒤에도 입력을 지우지 않음 */
+  keep?: boolean;
+}) {
   const [rarity, setRarity] = useState(8);
   const [rows, setRows] = useState<Row[]>(emptyRows);
   const [slots, setSlots] = useState<{ kind: SlotKind; size: number }[]>([]);
@@ -154,10 +169,15 @@ function TalismanQuickAdd({ ix, onAdd }: { ix: GameIndex; onAdd: (t: OwnedTalism
   const chosen = rows.filter((r): r is { skillId: number; level: number } => r.skillId !== null);
   const warnings: string[] = [];
   if (new Set(chosen.map((r) => r.skillId)).size < chosen.length) warnings.push("같은 스킬이 두 번 들어갔어요");
-  if (rarity < 8 && slots.some((s) => s.kind === "weapon")) warnings.push(`R${rarity} 호석에는 보통 무기 슬롯이 없어요`);
   for (const r of chosen) {
     const s = ix.skill.get(r.skillId)!;
     if (r.level > s.maxLevel) warnings.push(`${s.name.ko}는 최대 Lv${s.maxLevel}`);
+  }
+  // 감정 호석 생성표와 대조 (입력 실수 찾기). 경고만 하고 추가는 막지 않는다
+  if (chosen.length > 0 && warnings.length === 0) {
+    const rarities = possibleRarities(ix.pool, { skills: chosen, slots });
+    if (rarities.length === 0) warnings.push("감정 호석 생성표에 없는 조합이에요. 스킬·레벨·슬롯을 다시 확인해 주세요");
+    else if (!rarities.includes(rarity)) warnings.push(`이 조합은 R${rarities.join("·R")} 에서 나와요. 레어도를 확인해 주세요`);
   }
 
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -168,6 +188,7 @@ function TalismanQuickAdd({ ix, onAdd }: { ix: GameIndex; onAdd: (t: OwnedTalism
       skills: chosen.map((r) => ({ skillId: r.skillId, level: r.level })),
       slots: [...slots].sort((a, b) => b.size - a.size || (a.kind === "weapon" ? -1 : 1)),
     });
+    if (keep) return;
     setRows(emptyRows());
     setSlots([]);
     setRound((n) => n + 1);
@@ -246,7 +267,7 @@ function TalismanQuickAdd({ ix, onAdd }: { ix: GameIndex; onAdd: (t: OwnedTalism
         </ul>
       )}
       <button type="button" className="primary" disabled={chosen.length === 0} onClick={add}>
-        호석 추가
+        {submitLabel}
       </button>
     </div>
   );

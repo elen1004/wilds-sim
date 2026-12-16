@@ -19,6 +19,8 @@ import { ARMOR_PARTS } from "../data/schema.ts";
 import type { OwnedTalisman, SlotKind } from "../data/talismans.ts";
 import type { Build, DecoList, GameIndex, WeaponBonus } from "./build.ts";
 import { armorSlots, summarize } from "./build.ts";
+import type { PoolIndex } from "./talismanPool.ts";
+import { rarityForRequirement, slotsCover } from "./talismanPool.ts";
 
 export type Requirement = { skillId: number; level: number };
 
@@ -99,7 +101,22 @@ export function pruneDominated<T extends Candidate>(list: T[]): T[] {
 }
 
 type ArmorCandidate = Candidate & { piece: ArmorPiece; transcended: boolean };
-type TalismanCandidate = Candidate & ({ kind: "owned"; index: number } | { kind: "crafted"; charmId: number });
+type TalismanCandidate = Candidate &
+  (
+    | { kind: "owned"; index: number }
+    | { kind: "crafted"; charmId: number }
+    /** 필요 호석 역탐색용: 생성표에서 나올 수 있는 가상의 호석. strength 가 낮을수록 얻기 쉬운 것으로 본다 */
+    | { kind: "virtual"; talisman: OwnedTalisman; strength: number }
+  );
+
+type ModelOptions = {
+  /** 이 조건 줄의 값(스킬 포인트·부위 수)을 최대화 (추가 스킬 검색용). 없으면 남는 슬롯·방어력 */
+  objectiveNeed?: number;
+  /** 보유·제작 호석 대신 이 가상 호석 중 하나를 반드시 쓰고, strength 가 가장 낮은 것을 고른다 */
+  virtual?: VirtualTalisman[];
+};
+
+export type VirtualTalisman = { skills: SkillLevel[]; slots: { kind: SlotKind; size: number }[]; strength: number };
 
 function needsFor(input: SearchInput): Need[] {
   const { ix } = input;
@@ -179,10 +196,23 @@ function term(coef: number, name: string): string {
   return `${coef < 0 ? "-" : "+"} ${Math.abs(coef)} ${name}`;
 }
 
-/** objectiveNeed: 이 조건 줄의 값(스킬 포인트·부위 수)을 최대화 (추가 스킬 검색용). 없으면 남는 슬롯·방어력 */
-function buildModel(input: SearchInput, needs: Need[], objectiveNeed?: number): Model | null {
+function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}): Model | null {
   const { ix } = input;
-  const { armor, talismans, decorations } = candidates(input, needs);
+  const objectiveNeed = opts.objectiveNeed;
+  const found = candidates(input, needs);
+  const { armor, decorations } = found;
+  const talismans: TalismanCandidate[] = opts.virtual
+    ? opts.virtual.map((v, i) => ({
+        kind: "virtual",
+        talisman: { rarity: 0, skills: v.skills, slots: v.slots, favorite: false },
+        strength: v.strength,
+        name: `v${i}`,
+        contrib: contribution(needs, v.skills),
+        armorSlots: v.slots.filter((s) => s.kind === "armor").map((s) => s.size).sort((a, b) => b - a),
+        weaponSlots: v.slots.filter((s) => s.kind === "weapon").map((s) => s.size).sort((a, b) => b - a),
+        defense: 0,
+      }))
+    : found.talismans;
   const weapon = input.weaponId !== null ? ix.weapon.get(input.weaponId) : undefined;
   const weaponSlots = weapon ? [...weapon.slots].sort((a, b) => b - a) : [];
   const weaponSkills = weapon?.skills ?? [];
@@ -193,7 +223,8 @@ function buildModel(input: SearchInput, needs: Need[], objectiveNeed?: number): 
   const needBodies: string[] = [];
   const allArmor = ARMOR_PARTS.flatMap((p) => armor.get(p)!);
   for (const part of ARMOR_PARTS) rows.push(`part_${part}: ${armor.get(part)!.map((c) => `+ 1 ${c.name}`).join(" ")} = 1`);
-  if (talismans.length) rows.push(`tal: ${talismans.map((c) => `+ 1 ${c.name}`).join(" ")} <= 1`);
+  if (talismans.length) rows.push(`tal: ${talismans.map((c) => `+ 1 ${c.name}`).join(" ")} ${opts.virtual ? "=" : "<="} 1`);
+  else if (opts.virtual) return null;
 
   needs.forEach((n, i) => {
     const parts: string[] = [];
@@ -243,7 +274,10 @@ function buildModel(input: SearchInput, needs: Need[], objectiveNeed?: number): 
 
   const obj: string[] = [];
   for (const c of allArmor) obj.push(term(1000 * sum(c.armorSlots) + c.defense, c.name));
-  for (const c of talismans) obj.push(term(1000 * (sum(c.armorSlots) + sum(c.weaponSlots)), c.name));
+  for (const c of talismans) {
+    const strength = c.kind === "virtual" ? c.strength : 0;
+    obj.push(term(1000 * (sum(c.armorSlots) + sum(c.weaponSlots)) - 1_000_000 * strength, c.name));
+  }
   obj.push(...usageObj);
   const objective =
     (objectiveNeed !== undefined ? needBodies[objectiveNeed] : obj.filter(Boolean).join(" ")) || `0 ${allArmor[0].name}`;
@@ -291,8 +325,8 @@ function toBuild(input: SearchInput, model: Model, values: Record<string, number
     pieceSlots.forEach((size, index) => slots.push({ owner: part, index, size, kind: "armor", deco: null }));
   }
   const tal = model.talismans.find((x) => on(x.name));
-  if (tal?.kind === "owned") {
-    const t = input.talismans[tal.index];
+  if (tal?.kind === "owned" || tal?.kind === "virtual") {
+    const t = tal.kind === "owned" ? input.talismans[tal.index] : tal.talisman;
     build.talisman = { kind: "owned", talisman: t, decorations: t.slots.map(() => null) };
     t.slots.forEach((s, index) => slots.push({ owner: "talisman", index, size: s.size, kind: s.kind, deco: null }));
   } else if (tal?.kind === "crafted") {
@@ -399,7 +433,7 @@ export function extraSkills(input: SearchInput, solve: Solver, onProgress?: (don
     const bonus = skill.kind === "set" || skill.kind === "group";
     const current = base.find((n) => n.skillId === skill.id)?.level ?? 0;
     const needs = [...base.filter((n) => n.skillId !== skill.id), { skillId: skill.id, level: 0, bonus }];
-    const model = buildModel(input, needs, needs.length - 1);
+    const model = buildModel(input, needs, { objectiveNeed: needs.length - 1 });
     if (model) {
       const result = solve(model.lp([]));
       if (result.status === "Optimal") {
@@ -434,5 +468,98 @@ function objectiveValue(model: Model, index: number, values: Record<string, numb
   }
   void input;
   return total;
+}
+
+// ---------------- 필요 호석 역탐색 ----------------
+
+export type NeededTalisman = {
+  /** 이 레벨 이상 */
+  skills: SkillLevel[];
+  /** 이 슬롯 이상 */
+  slots: { kind: SlotKind; size: number }[];
+  /** 그런 호석이 나올 수 있는 레어도와 틀의 수 */
+  rarities: { rarity: number; templates: number }[];
+  /** 그 호석을 넣었을 때의 빌드 하나 */
+  hit: SearchHit;
+};
+
+export type NeededOutput = {
+  /** 호석 없이도 되면 true */
+  noTalismanNeeded: boolean;
+  /** 지금 가진 호석(과 제작 호석)으로 되면 true */
+  ownedWorks: boolean;
+  options: NeededTalisman[];
+  candidates: number;
+};
+
+/** 호석 얻기 어려운 정도의 대략값: 스킬 레벨 합이 가장 크게, 그다음 슬롯 */
+const talismanStrength = (skills: SkillLevel[], slots: { kind: SlotKind; size: number }[]) =>
+  10 * sum(skills.map((s) => s.level)) + sum(slots.map((s) => (s.kind === "weapon" ? 3 : s.size)));
+
+/** 생성표에서, 원하는 스킬만 놓고 본 가상 호석들 (스킬·레벨·슬롯이 같은 것은 하나로) */
+export function virtualTalismans(px: PoolIndex, skillIds: number[]): VirtualTalisman[] {
+  const want = new Set(skillIds);
+  const out = new Map<string, VirtualTalisman>();
+  for (const t of px.pool.templates) {
+    const options = t.groups.map((g) => {
+      const list: (SkillLevel | null)[] = [null];
+      if (g === 0) return list;
+      for (const [skillId, levels] of px.groups.get(g) ?? []) if (want.has(skillId)) for (const level of levels) list.push({ skillId, level });
+      return list;
+    });
+    const walk = (p: number, chosen: SkillLevel[]) => {
+      if (p === options.length) {
+        const skills = [...chosen].sort((a, b) => a.skillId - b.skillId);
+        const key = JSON.stringify([skills, t.slots]);
+        if (!out.has(key)) out.set(key, { skills, slots: t.slots, strength: talismanStrength(skills, t.slots) });
+        return;
+      }
+      for (const o of options[p]) {
+        if (o && chosen.some((c) => c.skillId === o.skillId)) continue;
+        walk(p + 1, o ? [...chosen, o] : chosen);
+      }
+    };
+    walk(0, []);
+  }
+  return [...out.values()];
+}
+
+/** v 가 c 를 대신할 수 있는지 (스킬 레벨·슬롯이 모두 같거나 높음) */
+function talismanCovers(v: VirtualTalisman, c: VirtualTalisman): boolean {
+  return c.skills.every((s) => v.skills.some((x) => x.skillId === s.skillId && x.level >= s.level)) && slotsCover(v.slots, c.slots);
+}
+
+/**
+ * 이 조건을 맞추려면 호석에 무엇이 붙어야 하나. 얻기 쉬운(약한) 요구부터 최대 limit 개.
+ * 방어구·장식주는 자유, 무기는 고정. 보유 호석은 쓰지 않는다 (새로 얻을 호석을 찾는 것이므로).
+ */
+export function neededTalismans(input: SearchInput, px: PoolIndex, solve: Solver, limit = 6): NeededOutput {
+  const needs = needsFor(input);
+  const none = search({ ...input, talismans: [], includeCrafted: false, limit: 1 }, solve);
+  const owned = search({ ...input, limit: 1 }, solve);
+  let pool = virtualTalismans(
+    px,
+    needs.filter((n) => !n.bonus).map((n) => n.skillId),
+  ).filter((v) => v.skills.length > 0 || v.slots.length > 0);
+  const out: NeededOutput = { noTalismanNeeded: none.status === "ok", ownedWorks: owned.status === "ok", options: [], candidates: pool.length };
+  if (out.noTalismanNeeded) return out;
+
+  while (out.options.length < limit && pool.length) {
+    const model = buildModel(input, needs, { virtual: pool });
+    if (!model) break;
+    const result = solve(model.lp([]));
+    if (result.status !== "Optimal") break;
+    const index = model.talismans.findIndex((c) => (result.values[c.name] ?? 0) > 0.5);
+    const chosen = pool[index];
+    if (!chosen) break;
+    out.options.push({
+      skills: chosen.skills,
+      slots: chosen.slots,
+      rarities: rarityForRequirement(px, chosen.skills, chosen.slots),
+      hit: toBuild(input, model, result.values),
+    });
+    pool = pool.filter((v) => !talismanCovers(v, chosen));
+  }
+  return out;
 }
 
