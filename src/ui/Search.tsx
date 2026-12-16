@@ -7,14 +7,17 @@ import type { Profile } from "../core/profile.ts";
 import type { ExtraSkill, Requirement, SearchHit, SearchOutput, TradeoffPoint } from "../core/search.ts";
 import type { ResKey } from "../core/resist.ts";
 import { RES_KEYS, RES_KO, resistOfSummary } from "../core/resist.ts";
-import type { ArmorPart } from "../data/schema.ts";
+import type { ArmorPart, WeaponKind } from "../data/schema.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import { damageOfSummary } from "../core/damage.ts";
-import { BUILD_KEY, applyProfile } from "./Builder.tsx";
+import { BUILD_KEY, WEAPON_KIND_KEY, applyProfile } from "./Builder.tsx";
 import { DamageSettingsEditor, resolveWeapon, useDamageSettings } from "./Damage.tsx";
 import type { PickerItem } from "./Picker.tsx";
 import { Picker } from "./Picker.tsx";
 import { getSearchClient } from "./searchClient.ts";
+import type { WeaponRanking } from "../core/weaponRank.ts";
+import { WEAPON_KIND_LABEL } from "./labels.ts";
+import { WeaponRankView } from "./WeaponRank.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
 
 export type SearchSettings = {
@@ -23,12 +26,18 @@ export type SearchSettings = {
   /** 빌더에서 고른 방어구 부위를 그대로 쓰기 */
   fixParts: ArmorPart[];
   excluded: number[];
-  /** 남는 슬롯이 많은 것 / 기대 대미지가 큰 것 (M4) / 속성 내성이 큰 것 */
-  objective: "slots" | "damage" | "resist";
+  /** 남는 슬롯이 많은 것 / 기대 대미지가 큰 것 (M4) / 속성 내성이 큰 것 / 무기별 최대 대미지 순위 (M4.5) */
+  objective: "slots" | "damage" | "resist" | "weapons";
   /** 내성을 볼 속성 (여러 개면 합) */
   resistElements: ResKey[];
   /** 대미지 목표에서 내성 합 하한 (null = 조건 없음) */
   resistMin: number | null;
+  /** 무기 순위: 무기종 (null = 빌더에서 고른 무기의 종류) */
+  rankKind: WeaponKind | null;
+  /** 무기 순위: 상대의 약점 속성 (null = 모든 속성에 같은 속성 육질) */
+  weakElement: ResKey | null;
+  /** 무기 순위: 약점이 아닌 속성의 육질 */
+  otherElementHitzone: number;
 };
 
 export const SETTINGS_KEY = "wildssim.search.v1";
@@ -40,6 +49,9 @@ export const defaultSettings = (): SearchSettings => ({
   objective: "slots",
   resistElements: ["fire"],
   resistMin: null,
+  rankKind: null,
+  weakElement: null,
+  otherElementHitzone: 10,
 });
 
 export const elementsLabel = (elements: ResKey[]) => elements.map((k) => RES_KO[k]).join("+");
@@ -56,11 +68,13 @@ export function Search({ ix, profile, goBuilder }: Props) {
   const weaponForDamage = useMemo(() => resolveWeapon(ix, effective.weaponId, effective.artianUid, profile), [ix, effective, profile]);
   const damageMode = settings.objective === "damage";
   const resistMode = settings.objective === "resist";
+  const weaponsMode = settings.objective === "weapons";
   const damageReady = damageMode && "stats" in weaponForDamage;
   const elements = settings.resistElements;
 
   const [result, setResult] = useState<SearchOutput | null>(null);
-  const [busy, setBusy] = useState<"search" | "extra" | "tradeoff" | null>(null);
+  const [busy, setBusy] = useState<"search" | "extra" | "tradeoff" | "weapons" | null>(null);
+  const [ranking, setRanking] = useState<{ done: number; total: number; value: WeaponRanking | null; partial: WeaponRanking["entries"] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [extra, setExtra] = useState<{ done: number; total: number; found: ExtraSkill[] } | null>(null);
   const [tradeoff, setTradeoff] = useState<{ done: number; total: number; points: TradeoffPoint[] } | null>(null);
@@ -78,12 +92,14 @@ export function Search({ ix, profile, goBuilder }: Props) {
     profile.talismans.length,
     profile.transcended,
     damageMode ? [damageSettings, weaponForDamage] : null,
+    weaponsMode ? [damageSettings, profile.artian] : null,
   ]);
   const inputKey = JSON.stringify([baseKey, settings.resistMin]);
   useEffect(() => {
     ticket.current++;
     setResult(null);
     setExtra(null);
+    setRanking(null);
     setBusy(null);
   }, [inputKey]);
   useEffect(() => setTradeoff(null), [baseKey]);
@@ -109,16 +125,37 @@ export function Search({ ix, profile, goBuilder }: Props) {
       ? { resist: { elements, ...(damageMode && settings.resistMin !== null ? { min: settings.resistMin } : {}) } }
       : {}),
   });
-  const canSearch = damageMode ? damageReady : resistMode ? elements.length > 0 : settings.required.length > 0;
+  const builderKind = effective.weaponId !== null ? (ix.weapon.get(effective.weaponId)?.kind ?? null) : null;
+  const rankKind: WeaponKind = settings.rankKind ?? builderKind ?? "great-sword";
+  const canSearch = weaponsMode ? true : damageMode ? damageReady : resistMode ? elements.length > 0 : settings.required.length > 0;
 
-  const run = async (kind: "search" | "extra" | "tradeoff") => {
+  const run = async (kind: "search" | "extra" | "tradeoff" | "weapons") => {
     const my = ++ticket.current;
     setBusy(kind);
     setError(null);
     if (kind === "extra") setExtra({ done: 0, total: 0, found: [] });
     try {
       const c = getSearchClient(ix.data);
-      if (kind === "tradeoff") {
+      if (kind === "weapons") {
+        setRanking({ done: 0, total: 1, value: null, partial: [] });
+        const { weaponId: _w, weaponBonus: _b, artianUid: _a, damage: _d, resist: _r, ...input } = requestInput();
+        const value = await c.run("weapons", { ...input, weaponId: null }, {
+          rank: {
+            settings: damageSettings,
+            weapons: {
+              kind: rankKind,
+              artian: profile.artian,
+              top: 10,
+              weakElement: settings.weakElement,
+              otherElementHitzone: settings.otherElementHitzone,
+            },
+          },
+          onProgress: (done, total, partial) => {
+            if (my === ticket.current) setRanking({ done, total, value: null, partial: (partial as WeaponRanking["entries"]) ?? [] });
+          },
+        });
+        if (my === ticket.current) setRanking({ done: 1, total: 1, value, partial: value.entries });
+      } else if (kind === "tradeoff") {
         setTradeoff({ done: 0, total: 1, points: [] });
         const input = requestInput();
         const points = await c.run("tradeoff", { ...input, resist: { elements } }, {
@@ -150,13 +187,24 @@ export function Search({ ix, profile, goBuilder }: Props) {
     () => (bestHit && "stats" in weaponForDamage ? damageOfSummary(ix, summarize(bestHit.build, ix), weaponForDamage.stats, damageSettings).conditions : []),
     [bestHit, weaponForDamage, ix, damageSettings],
   );
+  const rankTop = ranking?.partial[0];
+  const rankConditions = useMemo(
+    () => (rankTop?.hit ? damageOfSummary(ix, summarize(rankTop.hit.build, ix), rankTop.stats, damageSettings).conditions : []),
+    [rankTop, ix, damageSettings],
+  );
   const weaponSkillsWithoutWeapon = weapon ? [] : settings.required.filter((r) => ix.skill.get(r.skillId)?.kind === "weapon");
-  const sendToBuilder = (hit: SearchHit) => {
-    // 빌더 쪽 무기 선택(아티아 uid 등)은 그대로 두고 방어구·호석·장식주만 바꾼다
+  const sendToBuilder = (hit: SearchHit, withWeapon = false) => {
+    // 빌더 쪽 무기 선택(아티아 uid 등)은 그대로 두고 방어구·호석·장식주만 바꾼다 (무기 순위에서는 무기까지)
     // 화면이 바로 바뀌어 이 컴포넌트의 저장 효과가 돌지 않으니 직접 저장한다
-    const next: Build = { ...build, weaponDecorations: hit.build.weaponDecorations, armor: hit.build.armor, talisman: hit.build.talisman };
+    const next: Build = withWeapon
+      ? hit.build
+      : { ...build, weaponDecorations: hit.build.weaponDecorations, armor: hit.build.armor, talisman: hit.build.talisman };
     try {
       localStorage.setItem(BUILD_KEY, JSON.stringify(next));
+      if (withWeapon && hit.build.weaponId !== null) {
+        const kind = ix.weapon.get(hit.build.weaponId)?.kind;
+        if (kind) localStorage.setItem(WEAPON_KIND_KEY, JSON.stringify(kind));
+      }
     } catch {
       // 저장이 막혀 있으면 빌더에 반영되지 않음
     }
@@ -178,7 +226,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
         <h3>목표</h3>
         <div className="objective small">
           <label className="check">
-            <input type="radio" name="objective" checked={!damageMode} onChange={() => update((s) => ({ ...s, objective: "slots" }))} />
+            <input type="radio" name="objective" checked={settings.objective === "slots"} onChange={() => update((s) => ({ ...s, objective: "slots" }))} />
             남는 슬롯 많이
           </label>
           <label className="check">
@@ -189,7 +237,61 @@ export function Search({ ix, profile, goBuilder }: Props) {
             <input type="radio" name="objective" checked={resistMode} onChange={() => update((s) => ({ ...s, objective: "resist" }))} />
             속성 내성 최대
           </label>
+          <label className="check">
+            <input type="radio" name="objective" checked={weaponsMode} onChange={() => update((s) => ({ ...s, objective: "weapons" }))} />
+            무기별 최대 대미지
+          </label>
         </div>
+        {weaponsMode && (
+          <>
+            <label className="small num-row">
+              <span>무기종</span>
+              <select value={rankKind} onChange={(e) => update((s) => ({ ...s, rankKind: e.target.value as WeaponKind }))}>
+                {(Object.keys(WEAPON_KIND_LABEL) as WeaponKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {WEAPON_KIND_LABEL[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="small num-row">
+              <span>상대 약점 속성</span>
+              <select
+                value={settings.weakElement ?? ""}
+                onChange={(e) => update((s) => ({ ...s, weakElement: e.target.value === "" ? null : (e.target.value as ResKey) }))}
+              >
+                <option value="">따지지 않음 (모든 속성 같은 육질)</option>
+                {RES_KEYS.map((k) => (
+                  <option key={k} value={k}>
+                    {RES_KO[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {settings.weakElement && (
+              <label className="small num-row">
+                <span>다른 속성의 속성 육질</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={settings.otherElementHitzone}
+                  onChange={(e) => update((s) => ({ ...s, otherElementHitzone: Math.max(0, Math.round(Number(e.target.value) || 0)) }))}
+                />
+              </label>
+            )}
+            <p className="muted small">
+              이 무기종의 무기(일반 무기 + {profile.name}의 아티아 무기)마다, 원하는 스킬은 지키면서 낼 수 있는 최대 기대 대미지를 구해 위에서 10개를 보여줘요.
+              원하는 스킬은 없어도 돼요. 생존 스킬(예: 귀마개)을 넣으면 그만큼 대미지가 얼마나 줄어드는지도 보여줘요. 10~30초 걸려요.
+            </p>
+            <DamageSettingsEditor
+              settings={damageSettings}
+              setSettings={setDamageSettings}
+              active={rankConditions}
+              kind={rankKind}
+            />
+          </>
+        )}
         {resistMode && (
           <>
             <ElementPicker value={elements} onChange={(resistElements) => update((s) => ({ ...s, resistElements }))} />
@@ -239,6 +341,8 @@ export function Search({ ix, profile, goBuilder }: Props) {
 
         <h3>기준</h3>
         <p className="small">
+          {!weaponsMode && (
+            <>
           무기: {weapon ? <strong>{weapon.name.ko}</strong> : <span className="muted">없음</span>}{" "}
           <button type="button" className="link" onClick={goBuilder}>
             빌더에서 바꾸기
@@ -252,6 +356,8 @@ export function Search({ ix, profile, goBuilder }: Props) {
             </>
           )}
           <br />
+            </>
+          )}
           <span className="muted">
             보유 호석 {profile.talismans.length}개 · 한계돌파 방어구 {profile.transcended.length}개 · 장식주는 모두 있다고 봐요
           </span>
@@ -290,12 +396,20 @@ export function Search({ ix, profile, goBuilder }: Props) {
         )}
 
         <div className="search-actions">
-          <button type="button" className="primary" disabled={!canSearch || busy !== null} onClick={() => run("search")}>
-            {busy === "search" ? "찾는 중…" : "장비 찾기"}
-          </button>
-          <button type="button" disabled={busy !== null} onClick={() => run("extra")}>
-            {busy === "extra" ? "확인 중…" : "가능한 레벨 보기"}
-          </button>
+          {weaponsMode ? (
+            <button type="button" className="primary" disabled={busy !== null} onClick={() => run("weapons")}>
+              {busy === "weapons" ? "계산 중…" : `${WEAPON_KIND_LABEL[rankKind]} 순위 보기`}
+            </button>
+          ) : (
+            <>
+              <button type="button" className="primary" disabled={!canSearch || busy !== null} onClick={() => run("search")}>
+                {busy === "search" ? "찾는 중…" : "장비 찾기"}
+              </button>
+              <button type="button" disabled={busy !== null} onClick={() => run("extra")}>
+                {busy === "extra" ? "확인 중…" : "가능한 레벨 보기"}
+              </button>
+            </>
+          )}
         </div>
         {error && <p className="problems">{error}</p>}
         {extra && (
@@ -318,9 +432,30 @@ export function Search({ ix, profile, goBuilder }: Props) {
 
       <section className="panel results" aria-label="탐색 결과">
         <h2>결과</h2>
-        {!result && !busy && (
+        {weaponsMode && ranking && (
+          <WeaponRankView
+            ix={ix}
+            profile={profile}
+            ranking={ranking}
+            busy={busy === "weapons"}
+            required={settings.required}
+            renderHit={(hit) => (
+              <HitCard
+                ix={ix}
+                hit={hit}
+                required={settings.required}
+                elements={elements}
+                onUse={() => sendToBuilder(hit, true)}
+                onExclude={(id) => update((s) => ({ ...s, excluded: [...s.excluded, id] }))}
+              />
+            )}
+          />
+        )}
+        {!result && !busy && !(weaponsMode && ranking) && (
           <p className="note">
-            {damageMode
+            {weaponsMode
+              ? '무기종을 고르고 "순위 보기"를 누르세요. 무기마다 낼 수 있는 최대 기대 대미지로 줄 세워요.'
+              : damageMode
               ? '"장비 찾기"를 누르면 기대 대미지가 큰 조합부터 보여줘요.'
               : resistMode
                 ? '속성을 고르고 "장비 찾기"를 누르세요. 내성이 큰 조합부터 보여줘요.'

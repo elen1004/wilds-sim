@@ -24,6 +24,9 @@ type ProfileProps = { profile: Profile; updateProfile: (fn: (p: Profile) => Prof
  * 프로필에서 오는 값을 빌드에 반영한다: 아티아 무기의 기본형·시리즈·그룹 스킬, 방어구 한계돌파.
  * 저장된 빌드에는 고른 것만 두고 수치는 늘 프로필 쪽을 따른다.
  */
+/** 빌더 무기 목록에서 고른 무기종 (탐색 탭의 무기 순위에서 빌더로 보낼 때도 맞춘다) */
+export const WEAPON_KIND_KEY = "wildssim.weaponKind.v1";
+
 export function applyProfile(build: Build, profile: Profile): Build {
   const b = structuredClone(build);
   const artian = b.artianUid ? profile.artian.find((a) => a.uid === b.artianUid) : undefined;
@@ -38,7 +41,7 @@ export function applyProfile(build: Build, profile: Profile): Build {
 
 export function Builder({ ix, profile, updateProfile, goInventory }: { ix: GameIndex } & ProfileProps) {
   const [build, setBuild] = usePersistentState<Build>(BUILD_KEY, emptyBuild);
-  const [weaponKind, setWeaponKind] = usePersistentState<WeaponKind>("wildssim.weaponKind.v1", () => "great-sword");
+  const [weaponKind, setWeaponKind] = usePersistentState<WeaponKind>(WEAPON_KIND_KEY, () => "great-sword");
   const effective = useMemo(() => applyProfile(build, profile), [build, profile]);
   const summary = useMemo(() => summarize(effective, ix), [effective, ix]);
   const artian = build.artianUid ? profile.artian.find((a) => a.uid === build.artianUid) : undefined;

@@ -60,7 +60,8 @@ function currentTarget(): Target {
     ...(b.artianUid ? { artianUid: b.artianUid } : {}),
     required: s.required,
     includeCrafted: s.includeCrafted,
-    objective: s.objective,
+    // 무기 순위 목표는 호석 탭에서는 빌더 무기의 대미지 최대로 본다
+    objective: s.objective === "weapons" ? "damage" : s.objective,
     resist: { elements: s.resistElements, min: s.resistMin },
   };
 }
