@@ -8,6 +8,7 @@ import { loadSolver } from "../core/highs.ts";
 import type { Solver } from "../core/search.ts";
 import { extraSkills, neededTalismans, resistTradeoff, search } from "../core/search.ts";
 import { judgeTalisman, rankTalismans } from "../core/talismanTools.ts";
+import { rankWeapons } from "../core/weaponRank.ts";
 import type { WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 let ix: GameIndex | null = null;
@@ -52,6 +53,10 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         break;
       case "tradeoff":
         value = resistTradeoff(input, solve, 4, progress);
+        break;
+      case "weapons":
+        if (!msg.rank) throw new Error("무기 순위 설정이 없음");
+        value = rankWeapons({ ...input, ...msg.rank }, solve, progress);
         break;
       case "judge":
         if (!msg.talisman) throw new Error("판정할 호석이 없음");

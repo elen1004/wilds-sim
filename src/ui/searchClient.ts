@@ -3,7 +3,7 @@
 import type { ExtraSkill } from "../core/search.ts";
 import type { GameData } from "../data/schema.ts";
 import type { OwnedTalisman } from "../data/talismans.ts";
-import type { JobResults, JobType, SearchRequestInput, WorkerRequest, WorkerResponse } from "../worker/protocol.ts";
+import type { JobResults, JobType, SearchRequestInput, WeaponRankRequest, WorkerRequest, WorkerResponse } from "../worker/protocol.ts";
 
 type Progress = (done: number, total: number, partial?: unknown) => void;
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; onProgress?: Progress };
@@ -37,13 +37,17 @@ export class SearchClient {
     this.worker.postMessage(msg);
   }
 
-  run<T extends JobType>(type: T, input: SearchRequestInput, opts: { talisman?: OwnedTalisman; onProgress?: Progress } = {}): Promise<JobResults[T]> {
+  run<T extends JobType>(
+    type: T,
+    input: SearchRequestInput,
+    opts: { talisman?: OwnedTalisman; rank?: WeaponRankRequest; onProgress?: Progress } = {},
+  ): Promise<JobResults[T]> {
     return this.ready.then(
       () =>
         new Promise<JobResults[T]>((resolve, reject) => {
           const id = this.nextId++;
           this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, onProgress: opts.onProgress });
-          this.post({ type, id, input, ...(opts.talisman ? { talisman: opts.talisman } : {}) });
+          this.post({ type, id, input, ...(opts.talisman ? { talisman: opts.talisman } : {}), ...(opts.rank ? { rank: opts.rank } : {}) });
         }),
     );
   }

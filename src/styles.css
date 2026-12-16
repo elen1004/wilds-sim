@@ -234,3 +234,10 @@ progress { width: 100%; }
 .tradeoff th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px; border-bottom: 1px solid var(--line); }
 .tradeoff td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
 .tradeoff progress { width: 100%; }
+.weapon-rank { margin-bottom: 16px; }
+.weapon-rank table { width: 100%; border-collapse: collapse; }
+.weapon-rank th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px; border-bottom: 1px solid var(--line); }
+.weapon-rank td { padding: 5px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.weapon-rank progress { width: 100%; }
+.weapon-rank .rank-detail td { padding: 0 4px 8px; }
+.weapon-rank .rank-detail .hit { border-top: none; }
