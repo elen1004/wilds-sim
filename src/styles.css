@@ -241,3 +241,21 @@ progress { width: 100%; }
 .weapon-rank progress { width: 100%; }
 .weapon-rank .rank-detail td { padding: 0 4px 8px; }
 .weapon-rank .rank-detail .hit { border-top: none; }
+
+/* ---------- 저장한 세팅 ---------- */
+.saved-save { display: flex; gap: 6px; }
+.saved-save input { flex: 1; }
+.saved-flash { color: var(--accent); margin: 6px 0 0; }
+.saved-list { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; }
+.saved-list li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.saved-list li.current .saved-name { color: var(--accent); }
+.saved-list .star { background: none; border: 0; color: var(--muted); font-size: 1.2rem; line-height: 1; padding: 2px; }
+.saved-list .star.on { color: #f5c542; }
+.saved-body { flex: 1; min-width: 0; }
+.saved-name { background: none; border: 0; padding: 0; font-weight: 700; text-align: left; color: inherit; }
+.saved-name:hover { text-decoration: underline; }
+.saved-skills { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-rename { display: flex; gap: 6px; }
+.saved-rename input { flex: 1; }
+.saved-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.hit-buttons { display: flex; gap: 6px; flex-shrink: 0; }

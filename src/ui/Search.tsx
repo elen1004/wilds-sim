@@ -18,6 +18,7 @@ import { getSearchClient } from "./searchClient.ts";
 import type { WeaponRanking } from "../core/weaponRank.ts";
 import { WEAPON_KIND_LABEL } from "./labels.ts";
 import { WeaponRankView } from "./WeaponRank.tsx";
+import { useSavedBuilds } from "./SavedBuilds.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
 
 export type SearchSettings = {
@@ -65,6 +66,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
   // build 는 빌더와 같은 저장값. 무기·고정 부위를 읽고, 결과를 보낼 때 덮어쓴다
   const effective = useMemo(() => applyProfile(build, profile), [build, profile]);
   const [damageSettings, setDamageSettings] = useDamageSettings();
+  const savedBuilds = useSavedBuilds(ix);
   const weaponForDamage = useMemo(() => resolveWeapon(ix, effective.weaponId, effective.artianUid, profile), [ix, effective, profile]);
   const damageMode = settings.objective === "damage";
   const resistMode = settings.objective === "resist";
@@ -193,12 +195,15 @@ export function Search({ ix, profile, goBuilder }: Props) {
     [rankTop, ix, damageSettings],
   );
   const weaponSkillsWithoutWeapon = weapon ? [] : settings.required.filter((r) => ix.skill.get(r.skillId)?.kind === "weapon");
+  const builderBuildFor = (hit: SearchHit, withWeapon = false): Build =>
+    withWeapon
+      ? hit.build
+      : { ...build, weaponDecorations: hit.build.weaponDecorations, armor: hit.build.armor, talisman: hit.build.talisman };
+  const saveHit = (hit: SearchHit, withWeapon = false) => savedBuilds.save(profile.id, builderBuildFor(hit, withWeapon)).name;
   const sendToBuilder = (hit: SearchHit, withWeapon = false) => {
     // 빌더 쪽 무기 선택(아티아 uid 등)은 그대로 두고 방어구·호석·장식주만 바꾼다 (무기 순위에서는 무기까지)
     // 화면이 바로 바뀌어 이 컴포넌트의 저장 효과가 돌지 않으니 직접 저장한다
-    const next: Build = withWeapon
-      ? hit.build
-      : { ...build, weaponDecorations: hit.build.weaponDecorations, armor: hit.build.armor, talisman: hit.build.talisman };
+    const next = builderBuildFor(hit, withWeapon);
     try {
       localStorage.setItem(BUILD_KEY, JSON.stringify(next));
       if (withWeapon && hit.build.weaponId !== null) {
@@ -446,6 +451,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
                 required={settings.required}
                 elements={elements}
                 onUse={() => sendToBuilder(hit, true)}
+                onSave={() => saveHit(hit, true)}
                 onExclude={(id) => update((s) => ({ ...s, excluded: [...s.excluded, id] }))}
               />
             )}
@@ -489,6 +495,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
                 bestDamage={bestDamage}
                 elements={elements}
                 onUse={() => sendToBuilder(hit)}
+                onSave={() => saveHit(hit)}
                 onExclude={(id) => update((s) => ({ ...s, excluded: [...s.excluded, id] }))}
               />
             ))}
@@ -623,8 +630,14 @@ function ExtraList({ ix, extra, busy, onAdd }: { ix: GameIndex; extra: { done: n
 // ---------------- 결과 ----------------
 
 function HitCard({
-  ix, hit, required, bestDamage, elements, onUse, onExclude,
-}: { ix: GameIndex; hit: SearchHit; required: Requirement[]; bestDamage?: number; elements: ResKey[]; onUse: () => void; onExclude: (pieceId: number) => void }) {
+  ix, hit, required, bestDamage, elements, onUse, onSave, onExclude,
+}: {
+  ix: GameIndex; hit: SearchHit; required: Requirement[]; bestDamage?: number; elements: ResKey[];
+  onUse: () => void; onSave: () => string; onExclude: (pieceId: number) => void;
+}) {
+  // 결과가 바뀌면(같은 자리라도) 다시 저장할 수 있게, 저장한 결과를 함께 기억한다
+  const [saved, setSaved] = useState<{ hit: SearchHit; name: string } | null>(null);
+  const savedAs = saved?.hit === hit ? saved.name : null;
   const summary = useMemo(() => summarize(hit.build, ix), [hit, ix]);
   const res = useMemo(() => resistOfSummary(ix, summary).total, [ix, summary]);
   const want = new Set(required.map((r) => r.skillId));
@@ -653,9 +666,20 @@ function HitCard({
           )}
           남는 슬롯 <strong>{hit.spareSlots}</strong> · 방어력 {hit.defense}
         </span>
-        <button type="button" className="primary" onClick={onUse}>
-          빌더로 보내기
-        </button>
+        <span className="hit-buttons">
+          <button
+            type="button"
+            className="ghost"
+            disabled={savedAs !== null}
+            title={savedAs ? `빌더의 "저장한 세팅"에 "${savedAs}"(으)로 저장됨` : "이 세팅을 빌더의 저장한 세팅에 남기기"}
+            onClick={() => setSaved({ hit, name: onSave() })}
+          >
+            {savedAs ? "저장됨 ✓" : "저장"}
+          </button>
+          <button type="button" className="primary" onClick={onUse}>
+            빌더로 보내기
+          </button>
+        </span>
       </div>
       <ul className="hit-armor">
         {ARMOR_PARTS.map((part) => {
