@@ -12,6 +12,7 @@ import { DamagePanel, resolveWeapon } from "./Damage.tsx";
 import { Picker } from "./Picker.tsx";
 import type { PickerItem } from "./Picker.tsx";
 import { SPECIAL_LABEL, slotMark, slotsText, talismanLabel, WEAPON_KIND_LABEL } from "./labels.ts";
+import { SavedBuildsPanel } from "./SavedBuilds.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
 
 type SlotSpec = { kind: SlotKind; size: number };
@@ -65,6 +66,16 @@ export function Builder({ ix, profile, updateProfile, goInventory }: { ix: GameI
         <TalismanRow ix={ix} build={build} update={update} talismans={profile.talismans} goInventory={goInventory} />
       </section>
       <div className="side">
+        <SavedBuildsPanel
+          ix={ix}
+          profile={profile}
+          build={build}
+          onLoad={(b) => {
+            setBuild(structuredClone(b));
+            const kind = b.weaponId !== null ? ix.weapon.get(b.weaponId)?.kind : undefined;
+            if (kind) setWeaponKind(kind);
+          }}
+        />
         <DamagePanel ix={ix} summary={summary} weapon={weaponForDamage} />
         <SummaryPanel ix={ix} summary={summary} />
       </div>
