@@ -261,3 +261,13 @@ progress { width: 100%; }
 .hit-buttons { display: flex; gap: 6px; flex-shrink: 0; }
 .target-skills { margin: 8px 0; }
 .target-skills h3 { font-size: 0.95rem; margin: 0 0 4px; }
+
+/* 새 버전 안내 (앱처럼 설치했을 때, src/pwa.ts) */
+.update-banner {
+  position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; z-index: 100;
+  background: var(--panel-2); border: 1px solid var(--accent); border-radius: 10px;
+  padding: 8px 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); white-space: nowrap;
+}
+.update-banner button { border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; background: var(--accent); color: #15171a; font-weight: 700; }
+.update-banner button.ghost { background: none; color: var(--text); font-weight: 400; }
