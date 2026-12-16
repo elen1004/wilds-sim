@@ -259,3 +259,5 @@ progress { width: 100%; }
 .saved-rename input { flex: 1; }
 .saved-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .hit-buttons { display: flex; gap: 6px; flex-shrink: 0; }
+.target-skills { margin: 8px 0; }
+.target-skills h3 { font-size: 0.95rem; margin: 0 0 4px; }
