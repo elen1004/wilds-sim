@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- WildsSim 아이콘: 장식주 슬롯(육각형)에 박힌 보석과 스킬 레벨 칸. 직접 그린 도형 -->
+  <rect width="512" height="512" rx="112" fill="#15171a"/>
+  <g transform="translate(256 236)">
+    <polygon points="0,-150 130,-75 130,75 0,150 -130,75 -130,-75" fill="none" stroke="#e0a645" stroke-width="22" stroke-linejoin="round"/>
+    <polygon points="0,-88 76,0 0,88 -76,0" fill="#e0a645"/>
+    <polygon points="0,-88 76,0 0,0" fill="#f3c873"/>
+    <polygon points="-76,0 0,88 0,0" fill="#b9822c"/>
+  </g>
+  <g fill="#e0a645">
+    <rect x="178" y="414" width="44" height="22" rx="8"/>
+    <rect x="234" y="414" width="44" height="22" rx="8"/>
+    <rect x="290" y="414" width="44" height="22" rx="8" fill="#4a4f57"/>
+  </g>
+</svg>

@@ -1,9 +1,11 @@
 import react from "@vitejs/plugin-react";
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
+import { pwaServiceWorker } from "./scripts/pwa.ts";
 
 export default defineConfig({
-  plugins: [react()],
+  // pwaServiceWorker: 빌드 뒤 dist/sw.js (앱처럼 설치·오프라인)
+  plugins: [react(), pwaServiceWorker()],
   // GitHub Pages 등 하위 경로에 올릴 수 있게 상대 경로로 빌드
   base: "./",
   server: { port: 5173 },
