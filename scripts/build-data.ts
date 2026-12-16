@@ -9,6 +9,7 @@ import type {
 } from "../src/data/schema.ts";
 import { WEAPON_KIND_KO, WEAPON_KINDS } from "../src/data/schema.ts";
 import { transcendSlots } from "../src/data/transcend.ts";
+import { buildSkillParams } from "./skill-params.ts";
 import { buildTalismanPool } from "./talisman-pool.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -256,6 +257,12 @@ async function main(): Promise<void> {
   const skillsKo = await readRaw<RawSkill & { gameId: number }>("ko", "skills.json");
   const { pool: talismanPool, warnings } = await buildTalismanPool(new Map(skillsKo.map((s) => [s.gameId, s.id])));
   for (const w of warnings) console.warn(`  경고: ${w}`);
+  const skillParams = await buildSkillParams(new Map(skillsKo.map((s) => [s.gameId, s.id])));
+  for (const w of skillParams.warnings) console.warn(`  경고: ${w}`);
+  for (const s of tables.skills) {
+    const p = skillParams.params.get(s.id);
+    if (p) s.params = p;
+  }
 
   const data: GameData = {
     meta: {
@@ -275,7 +282,7 @@ async function main(): Promise<void> {
   console.log(
     `wilds-data.json (${(text.length / 1024).toFixed(0)} KB): 스킬 ${data.skills.length}, 방어구 ${data.armor.length}, ` +
       `세트 ${data.armorSets.length}, 장식주 ${data.decorations.length}, 제작 호석 ${data.charms.length}, ` +
-      `무기 ${data.weapons.length}, 보정 ${applied}건, 호석 틀 ${talismanPool.templates.length}`,
+      `무기 ${data.weapons.length}, 보정 ${applied}건, 호석 틀 ${talismanPool.templates.length}, 스킬 수치 ${skillParams.params.size}`,
   );
 }
 

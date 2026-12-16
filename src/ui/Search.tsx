@@ -7,7 +7,9 @@ import type { Profile } from "../core/profile.ts";
 import type { ExtraSkill, Requirement, SearchHit, SearchOutput } from "../core/search.ts";
 import type { ArmorPart } from "../data/schema.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
+import { damageOfSummary } from "../core/damage.ts";
 import { BUILD_KEY, applyProfile } from "./Builder.tsx";
+import { DamageSettingsEditor, resolveWeapon, useDamageSettings } from "./Damage.tsx";
 import type { PickerItem } from "./Picker.tsx";
 import { Picker } from "./Picker.tsx";
 import { getSearchClient } from "./searchClient.ts";
@@ -19,10 +21,12 @@ export type SearchSettings = {
   /** 빌더에서 고른 방어구 부위를 그대로 쓰기 */
   fixParts: ArmorPart[];
   excluded: number[];
+  /** 남는 슬롯이 많은 것 / 기대 대미지가 큰 것 (M4) */
+  objective: "slots" | "damage";
 };
 
 export const SETTINGS_KEY = "wildssim.search.v1";
-export const defaultSettings = (): SearchSettings => ({ required: [], includeCrafted: true, fixParts: [], excluded: [] });
+export const defaultSettings = (): SearchSettings => ({ required: [], includeCrafted: true, fixParts: [], excluded: [], objective: "slots" });
 
 type Props = { ix: GameIndex; profile: Profile; goBuilder: () => void };
 
@@ -32,6 +36,10 @@ export function Search({ ix, profile, goBuilder }: Props) {
   const [build, setBuild] = usePersistentState<Build>(BUILD_KEY, emptyBuild);
   // build 는 빌더와 같은 저장값. 무기·고정 부위를 읽고, 결과를 보낼 때 덮어쓴다
   const effective = useMemo(() => applyProfile(build, profile), [build, profile]);
+  const [damageSettings, setDamageSettings] = useDamageSettings();
+  const weaponForDamage = useMemo(() => resolveWeapon(ix, effective.weaponId, effective.artianUid, profile), [ix, effective, profile]);
+  const damageMode = settings.objective === "damage";
+  const damageReady = damageMode && "stats" in weaponForDamage;
 
   const [result, setResult] = useState<SearchOutput | null>(null);
   const [busy, setBusy] = useState<"search" | "extra" | null>(null);
@@ -42,7 +50,14 @@ export function Search({ ix, profile, goBuilder }: Props) {
   const update = (fn: (s: SearchSettings) => SearchSettings) => setSettings((s) => fn({ ...defaultSettings(), ...s }));
 
   // 조건이 바뀌면 이전 결과는 맞지 않으니 지운다
-  const inputKey = JSON.stringify([settings, effective.weaponId, effective.weaponBonus, profile.talismans.length, profile.transcended]);
+  const inputKey = JSON.stringify([
+    settings,
+    effective.weaponId,
+    effective.weaponBonus,
+    profile.talismans.length,
+    profile.transcended,
+    damageMode ? [damageSettings, weaponForDamage] : null,
+  ]);
   useEffect(() => {
     ticket.current++;
     setResult(null);
@@ -65,8 +80,10 @@ export function Search({ ix, profile, goBuilder }: Props) {
     fixed,
     excluded: settings.excluded,
     includeCrafted: settings.includeCrafted,
-    limit: 8,
+    limit: damageMode ? 5 : 8,
+    ...(damageMode && "stats" in weaponForDamage ? { damage: { weapon: weaponForDamage.stats, settings: damageSettings } } : {}),
   });
+  const canSearch = damageMode ? damageReady : settings.required.length > 0;
 
   const run = async (kind: "search" | "extra") => {
     const my = ++ticket.current;
@@ -92,6 +109,12 @@ export function Search({ ix, profile, goBuilder }: Props) {
   };
 
   const weapon = effective.weaponId !== null ? ix.weapon.get(effective.weaponId) : undefined;
+  const bestDamage = result?.status === "ok" ? result.hits[0]?.damage : undefined;
+  const bestHit = result?.status === "ok" ? result.hits[0] : undefined;
+  const bestConditions = useMemo(
+    () => (bestHit && "stats" in weaponForDamage ? damageOfSummary(ix, summarize(bestHit.build, ix), weaponForDamage.stats, damageSettings).conditions : []),
+    [bestHit, weaponForDamage, ix, damageSettings],
+  );
   const weaponSkillsWithoutWeapon = weapon ? [] : settings.required.filter((r) => ix.skill.get(r.skillId)?.kind === "weapon");
   const sendToBuilder = (hit: SearchHit) => {
     // 빌더 쪽 무기 선택(아티아 uid 등)은 그대로 두고 방어구·호석·장식주만 바꾼다
@@ -116,6 +139,37 @@ export function Search({ ix, profile, goBuilder }: Props) {
           </button>
         </div>
         <RequirementList ix={ix} required={settings.required} onChange={(required) => update((s) => ({ ...s, required }))} />
+
+        <h3>목표</h3>
+        <div className="objective small">
+          <label className="check">
+            <input type="radio" name="objective" checked={!damageMode} onChange={() => update((s) => ({ ...s, objective: "slots" }))} />
+            남는 슬롯 많이
+          </label>
+          <label className="check">
+            <input type="radio" name="objective" checked={damageMode} onChange={() => update((s) => ({ ...s, objective: "damage" }))} />
+            기대 대미지 최대
+          </label>
+        </div>
+        {damageMode && (
+          <>
+            <p className="muted small">
+              원하는 스킬은 지키면서(없어도 돼요) 기대 대미지가 가장 큰 조합을 찾아요. 몇 초 걸려요.
+              {"problem" in weaponForDamage && (
+                <>
+                  <br />
+                  <span className="warn">{weaponForDamage.problem}</span>
+                </>
+              )}
+            </p>
+            <DamageSettingsEditor
+              settings={damageSettings}
+              setSettings={setDamageSettings}
+              active={bestConditions}
+              kind={"stats" in weaponForDamage ? weaponForDamage.stats.kind : null}
+            />
+          </>
+        )}
 
         <h3>기준</h3>
         <p className="small">
@@ -170,7 +224,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
         )}
 
         <div className="search-actions">
-          <button type="button" className="primary" disabled={!settings.required.length || busy !== null} onClick={() => run("search")}>
+          <button type="button" className="primary" disabled={!canSearch || busy !== null} onClick={() => run("search")}>
             {busy === "search" ? "찾는 중…" : "장비 찾기"}
           </button>
           <button type="button" disabled={busy !== null} onClick={() => run("extra")}>
@@ -198,7 +252,11 @@ export function Search({ ix, profile, goBuilder }: Props) {
 
       <section className="panel results" aria-label="탐색 결과">
         <h2>결과</h2>
-        {!result && !busy && <p className="note">스킬을 고르고 "장비 찾기"를 누르세요. 남는 슬롯이 많은 조합부터 보여줘요.</p>}
+        {!result && !busy && (
+          <p className="note">
+            {damageMode ? '"장비 찾기"를 누르면 기대 대미지가 큰 조합부터 보여줘요.' : '스킬을 고르고 "장비 찾기"를 누르세요. 남는 슬롯이 많은 조합부터 보여줘요.'}
+          </p>
+        )}
         {busy === "search" && <p className="note">찾는 중…</p>}
         {result?.status === "infeasible" && (
           <p className="note">이 헌터의 장비로는 이 조건을 맞출 수 없어요. "가능한 레벨 보기"를 누르면 어느 스킬을 얼마나 낮추면 되는지 알려줘요.</p>
@@ -214,6 +272,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
                 ix={ix}
                 hit={hit}
                 required={settings.required}
+                bestDamage={bestDamage}
                 onUse={() => sendToBuilder(hit)}
                 onExclude={(id) => update((s) => ({ ...s, excluded: [...s.excluded, id] }))}
               />
@@ -348,7 +407,9 @@ function ExtraList({ ix, extra, busy, onAdd }: { ix: GameIndex; extra: { done: n
 
 // ---------------- 결과 ----------------
 
-function HitCard({ ix, hit, required, onUse, onExclude }: { ix: GameIndex; hit: SearchHit; required: Requirement[]; onUse: () => void; onExclude: (pieceId: number) => void }) {
+function HitCard({
+  ix, hit, required, bestDamage, onUse, onExclude,
+}: { ix: GameIndex; hit: SearchHit; required: Requirement[]; bestDamage?: number; onUse: () => void; onExclude: (pieceId: number) => void }) {
   const summary = useMemo(() => summarize(hit.build, ix), [hit, ix]);
   const want = new Set(required.map((r) => r.skillId));
   const decoCounts = new Map<number, number>();
@@ -360,6 +421,13 @@ function HitCard({ ix, hit, required, onUse, onExclude }: { ix: GameIndex; hit: 
     <article className="hit">
       <div className="hit-head">
         <span>
+          {hit.damage !== undefined && (
+            <>
+              기대 대미지 <strong className="dmg">{hit.damage.toFixed(1)}</strong>
+              {bestDamage && hit.damage < bestDamage && <span className="muted small"> ({(((hit.damage - bestDamage) / bestDamage) * 100).toFixed(1)}%)</span>}
+              {" · "}
+            </>
+          )}
           남는 슬롯 <strong>{hit.spareSlots}</strong> · 방어력 {hit.defense}
         </span>
         <button type="button" className="primary" onClick={onUse}>

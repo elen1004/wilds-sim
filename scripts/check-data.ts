@@ -145,6 +145,16 @@ export function checkGameData(data: GameData): string[] {
     for (const t of pool.templates) for (const g of t.groups) if (g !== 0 && !groupIds.has(g)) errors.push(`호석 틀의 묶음 ${g} 없음`);
     for (const g of pool.groups) checkSkills(`호석 생성표 묶음 ${g.id}`, g.skills, ["armor", "weapon"]);
   }
+  // 대미지용 스킬 수치: 레벨 수가 맞고, 대표 값이 알려진 값과 같다
+  for (const s of data.skills) {
+    if (s.params && s.kind !== "set" && s.kind !== "group" && s.params.values.length !== s.maxLevel) {
+      errors.push(`스킬 수치 ${s.name.ko}: 레벨 ${s.params.values.length}개 (최대 Lv${s.maxLevel})`);
+    }
+  }
+  const lv = (ko: string, level: number) => data.skills.find((s) => s.name.ko === ko)?.params?.values[level - 1]?.join();
+  if (lv("공격", 5) !== "104,9,0,0") errors.push(`스킬 수치 공격 Lv5 = ${lv("공격", 5)} (104,9 예상)`);
+  if (lv("간파", 5) !== "20,0,0,0") errors.push(`스킬 수치 간파 Lv5 = ${lv("간파", 5)}`);
+  if (lv("슈퍼회심", 5) !== "140,0,0,0") errors.push(`스킬 수치 슈퍼회심 Lv5 = ${lv("슈퍼회심", 5)}`);
   return errors;
 }
 

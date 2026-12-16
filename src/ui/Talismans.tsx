@@ -17,6 +17,7 @@ import { slotMark, talismanLabel } from "./labels.ts";
 import type { SearchSettings } from "./Search.tsx";
 import { SETTINGS_KEY, defaultSettings } from "./Search.tsx";
 import { getSearchClient } from "./searchClient.ts";
+import { readDamageSettings, resolveWeapon } from "./Damage.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
 
 /** 목표 빌드: 무기 + 원하는 스킬. 방어구는 자유 */
@@ -28,6 +29,8 @@ export type Target = {
   artianUid?: string;
   required: Requirement[];
   includeCrafted: boolean;
+  /** 없으면 "slots" (M3.5 때 저장한 목표) */
+  objective?: "slots" | "damage";
 };
 
 const TARGETS_KEY = "wildssim.targets.v1";
@@ -54,33 +57,55 @@ function currentTarget(): Target {
     ...(b.artianUid ? { artianUid: b.artianUid } : {}),
     required: s.required,
     includeCrafted: s.includeCrafted,
+    objective: s.objective,
   };
 }
 
-/** 목표 + 헌터 프로필 → 탐색 요청. 아티아 무기는 이 헌터의 것이 있으면 그 값으로 */
-function targetInput(t: Target, profile: Profile, talismans = profile.talismans): SearchRequestInput {
+const isDamage = (t: Target) => t.objective === "damage";
+/** 계산할 수 있는 목표인지 (스킬 목표는 스킬이 있어야, 대미지 목표는 없어도 됨) */
+const usableTarget = (t: Target) => t.required.length > 0 || isDamage(t);
+
+/**
+ * 목표 + 헌터 프로필 → 탐색 요청. 아티아 무기는 이 헌터의 것이 있으면 그 값으로.
+ * 대미지 목표면 대미지 설정(빌더·탐색 탭과 같은 것)을 붙인다. 무기 수치를 모르면 오류.
+ */
+function targetInput(ix: GameIndex, t: Target, profile: Profile, opts: { damage?: boolean } = {}): SearchRequestInput {
   const artian = t.artianUid ? profile.artian.find((a) => a.uid === t.artianUid) : undefined;
   const weaponBonus = artian ? { set: artian.setSkill, group: artian.groupSkill } : t.weaponBonus;
-  return {
-    weaponId: artian?.weaponId ?? t.weaponId,
+  const weaponId = artian?.weaponId ?? t.weaponId;
+  const input: SearchRequestInput = {
+    weaponId,
     ...(weaponBonus ? { weaponBonus } : {}),
-    talismans,
+    talismans: profile.talismans,
     transcended: profile.transcended,
     required: t.required,
     includeCrafted: t.includeCrafted,
   };
+  if ((opts.damage ?? true) && isDamage(t)) {
+    const w = resolveWeapon(ix, weaponId, artian?.uid, profile);
+    if ("problem" in w) throw new Error(w.problem);
+    input.damage = { weapon: w.stats, settings: readDamageSettings() };
+  }
+  return input;
 }
 
 function targetText(t: Target, ix: GameIndex): string {
   const weapon = t.weaponId !== null ? (ix.weapon.get(t.weaponId)?.name.ko ?? "?") : "무기 없음";
   const skills = t.required.map((r) => `${ix.skill.get(r.skillId)?.name.ko ?? "?"} ${r.level}`).join(" · ");
-  return `${weapon} — ${skills || "스킬 없음"}`;
+  return `${weapon} — ${skills || "스킬 없음"}${isDamage(t) ? " · 대미지 최대" : ""}`;
 }
 
 const slotsLabel = (slots: { kind: string; size: number }[]) =>
   slots.length ? slots.map((s) => (s.kind === "weapon" ? "무기" : "방어구") + slotMark(s.size)).join(" ") : "슬롯 없음";
 
-const outcomeText = (o: Outcome) => (o.ok ? `가능 · 남는 슬롯 ${o.spareSlots}` : "불가능");
+const outcomeText = (o: Outcome, damageTarget = false) =>
+  !o.ok
+    ? "불가능"
+    : o.damage !== undefined
+      ? `기대 대미지 ${o.damage.toFixed(1)} · 남는 슬롯 ${o.spareSlots}`
+      : damageTarget
+        ? "가능 (대미지 계산은 생략)"
+        : `가능 · 남는 슬롯 ${o.spareSlots}`;
 
 type Props = { ix: GameIndex; profile: Profile; update: (fn: (p: Profile) => Profile) => void; goSearch: () => void };
 
@@ -118,7 +143,7 @@ export function Talismans({ ix, profile, update, goSearch }: Props) {
           ))}
         </ul>
         <SaveTarget
-          disabled={current.required.length === 0}
+          disabled={!usableTarget(current)}
           onSave={(name) => {
             const t = { ...current, id: crypto.randomUUID(), name };
             setSaved((xs) => [...xs, t]);
@@ -190,6 +215,10 @@ function RankPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile; t
   const gain = (o: Outcome) => {
     if (!r || !o.ok) return "";
     if (!r.baseline.ok) return "이 호석이 있어야 완성";
+    if (o.damage !== undefined && r.baseline.damage) {
+      const p = ((o.damage - r.baseline.damage) / r.baseline.damage) * 100;
+      return p > 0.05 ? `감정 호석 없을 때보다 대미지 +${p.toFixed(1)}%` : "감정 호석 없을 때와 비슷";
+    }
     const d = o.spareSlots - r.baseline.spareSlots;
     return d > 0 ? `감정 호석 없을 때보다 슬롯 +${d}` : "감정 호석 없을 때와 같음";
   };
@@ -200,14 +229,18 @@ function RankPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile; t
         <button
           type="button"
           className="primary"
-          disabled={job.busy || !target.required.length || !profile.talismans.length}
-          onClick={() => job.run((p) => getSearchClient(ix.data).run("rank", targetInput(target, profile), { onProgress: p }))}
+          disabled={job.busy || !usableTarget(target) || !profile.talismans.length}
+          onClick={() => job.run(async (p) => getSearchClient(ix.data).run("rank", targetInput(ix, target, profile), { onProgress: p }))}
         >
           {job.busy ? "계산 중…" : "순위 매기기"}
         </button>
       </div>
-      <p className="muted small">호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때, 목표를 맞추는지와 남는 슬롯으로 줄을 세워요.</p>
-      {!target.required.length && <NoSkills />}
+      <p className="muted small">
+        {isDamage(target)
+          ? "호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때의 기대 대미지로 줄을 세워요. 10초쯤 걸려요. 다른 호석에 완전히 밀리는 호석은 건너뛰고, \"추정\"은 상위 빌드의 방어구 안에서만 계산한 값이에요."
+          : "호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때, 목표를 맞추는지와 남는 슬롯으로 줄을 세워요."}
+      </p>
+      {!usableTarget(target) && <NoSkills />}
       {job.progress && <progress max={job.progress[1]} value={job.progress[0]} />}
       {job.error && <p className="problems">{job.error}</p>}
       {r && (
@@ -215,6 +248,7 @@ function RankPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile; t
           <p className="small">
             감정 호석 없이{target.includeCrafted ? " (제작 호석은 사용)" : ""}: <strong>{outcomeText(r.baseline)}</strong>
             {r.irrelevant > 0 && <span className="muted"> · 이 목표와 관계없는 호석 {r.irrelevant}개</span>}
+            {!!r.skipped && <span className="muted"> · 다른 호석에 밀려 건너뛴 호석 {r.skipped}개</span>}
           </p>
           <ol className="rank-list">
             {r.entries.slice(0, shown).map((e, i) => {
@@ -224,8 +258,9 @@ function RankPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile; t
                 <li key={i} className={e.outcome.ok ? "ok" : "fail"}>
                   <div>{talismanLabel(t, ix)}</div>
                   <div className="small">
-                    <strong>{outcomeText(e.outcome)}</strong> <span className="muted">{gain(e.outcome)}</span>
+                    <strong>{outcomeText(e.outcome, isDamage(target))}</strong> <span className="muted">{gain(e.outcome)}</span>
                     {e.indices.length > 1 && <span className="muted"> · 같은 효과 {e.indices.length}개</span>}
+                    {e.estimated && <span className="muted"> · 추정</span>}
                   </div>
                 </li>
               );
@@ -255,7 +290,7 @@ function NeededPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile;
           type="button"
           className="primary"
           disabled={job.busy || !target.required.length}
-          onClick={() => job.run(() => getSearchClient(ix.data).run("needed", targetInput(target, profile)))}
+          onClick={() => job.run(async () => getSearchClient(ix.data).run("needed", targetInput(ix, target, profile, { damage: false })))}
         >
           {job.busy ? "찾는 중…" : "찾기"}
         </button>
@@ -298,7 +333,7 @@ function NeededPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile;
 function JudgePanel({ ix, profile, targets, update }: { ix: GameIndex; profile: Profile; targets: Target[]; update: Props["update"] }) {
   const job = useJob<{ talisman: OwnedTalisman; verdicts: { target: Target; verdict: Verdict }[] }>();
   const [added, setAdded] = useState(false);
-  const usable = targets.filter((t) => t.required.length > 0);
+  const usable = targets.filter(usableTarget);
   const r = job.result;
   const rarities = r ? possibleRarities(ix.pool, r.talisman) : [];
   const VERDICT = { better: "더 좋아요", same: "지금 최선과 같아요", worse: "못 미쳐요" } as const;
@@ -318,7 +353,7 @@ function JudgePanel({ ix, profile, targets, update }: { ix: GameIndex; profile: 
             void job.run(async () => {
               const c = getSearchClient(ix.data);
               const verdicts = [];
-              for (const target of usable) verdicts.push({ target, verdict: await c.run("judge", targetInput(target, profile), { talisman }) });
+              for (const target of usable) verdicts.push({ target, verdict: await c.run("judge", targetInput(ix, target, profile), { talisman }) });
               return { talisman, verdicts };
             });
           }}

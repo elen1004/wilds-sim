@@ -1,0 +1,178 @@
+// M4 대미지: 빌더의 기대 대미지 패널, 계산 가정(가동률·육질·모션값·예리도) 설정. 설정은 탐색·호석 탭과 같이 쓴다.
+
+import { useMemo, useState } from "react";
+import type { BuildSummary, GameIndex } from "../core/build.ts";
+import type { Condition, DamageResult, DamageSettings, SharpColor, WeaponStats } from "../core/damage.ts";
+import {
+  CONDITIONS, DEFAULT_MOTION, MELEE, SHARP_COLORS, SHARP_KO, alwaysOnSettings, damageOfSummary, defaultDamageSettings, displayFactor, uptimeOf, weaponStats,
+} from "../core/damage.ts";
+import type { Profile } from "../core/profile.ts";
+import { usePersistentState } from "./usePersistentState.ts";
+
+export const DAMAGE_KEY = "wildssim.damage.v1";
+
+export function useDamageSettings() {
+  const [stored, set] = usePersistentState<DamageSettings>(DAMAGE_KEY, defaultDamageSettings);
+  const settings: DamageSettings = { ...defaultDamageSettings(), ...stored };
+  return [settings, set] as const;
+}
+
+export function readDamageSettings(): DamageSettings {
+  try {
+    const raw = localStorage.getItem(DAMAGE_KEY);
+    return { ...defaultDamageSettings(), ...(raw ? (JSON.parse(raw) as Partial<DamageSettings>) : {}) };
+  } catch {
+    return defaultDamageSettings();
+  }
+}
+
+/** 고른 무기(아티아면 이 헌터의 값)로 대미지 계산용 수치. 계산할 수 없으면 그 이유 */
+export function resolveWeapon(
+  ix: GameIndex,
+  weaponId: number | null,
+  artianUid: string | undefined,
+  profile: Profile,
+): { stats: WeaponStats } | { problem: string } {
+  const weapon = weaponId !== null ? ix.weapon.get(weaponId) : undefined;
+  if (!weapon) return { problem: "무기를 고르면 기대 대미지를 계산해요." };
+  if (!MELEE.has(weapon.kind)) return { problem: "활·보우건은 아직 대미지를 계산하지 않아요." };
+  const artian = artianUid ? profile.artian.find((a) => a.uid === artianUid) : undefined;
+  if (weapon.artianR8 && (!artian || artian.attack === null)) {
+    return { problem: "R8 아티아 무기는 나의 장비에서 고른 무기(공격력 입력)여야 대미지를 계산해요." };
+  }
+  if (artian && artian.attack === null) return { problem: "이 아티아 무기의 공격력을 나의 장비에서 입력해 주세요." };
+  return { stats: weaponStats(weapon, artian) };
+}
+
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const fmt = (x: number, d = 1) => x.toFixed(d);
+
+/** 빌더 오른쪽의 기대 대미지 */
+export function DamagePanel({ ix, summary, weapon }: { ix: GameIndex; summary: BuildSummary; weapon: ReturnType<typeof resolveWeapon> }) {
+  const [settings, setSettings] = useDamageSettings();
+  const result = useMemo(() => ("stats" in weapon ? damageOfSummary(ix, summary, weapon.stats, settings) : null), [ix, summary, weapon, settings]);
+  const always = useMemo(
+    () => ("stats" in weapon ? { r: damageOfSummary(ix, summary, weapon.stats, alwaysOnSettings(settings)), factor: displayFactor(ix, weapon.stats.kind) } : null),
+    [ix, summary, weapon, settings],
+  );
+  return (
+    <section className="panel damage" aria-label="기대 대미지">
+      <h2>기대 대미지</h2>
+      {"problem" in weapon ? <p className="note">{weapon.problem}</p> : result && <DamageView r={result} w={weapon.stats} />}
+      {always && (
+        <p className="small muted">
+          조건 없이 늘 켜진 값: 공격력 {Math.round(always.r.attack * always.factor)} (실제값 {fmt(always.r.attack)} × {always.factor}) · 회심률 {fmt(always.r.affinity, 0)}% — 게임 장비 화면의 값과 비교해 보세요.
+        </p>
+      )}
+      <DamageSettingsEditor settings={settings} setSettings={setSettings} active={result?.conditions ?? []} kind={"stats" in weapon ? weapon.stats.kind : null} />
+    </section>
+  );
+}
+
+function DamageView({ r, w }: { r: DamageResult; w: WeaponStats }) {
+  return (
+    <>
+      <p className="damage-main">
+        1타 <strong>{fmt(r.hit)}</strong>
+        <span className="muted small"> (가정한 모션값·육질 기준)</span>
+      </p>
+      <div className="stats">
+        <span>물리 기댓값 {fmt(r.efr)}</span>
+        {r.efe > 0 && <span>속성 기댓값 {fmt(r.efe)}</span>}
+        <span>공격력 {fmt(r.attack)} <span className="muted">(무기 {w.attack})</span></span>
+        <span>회심률 {fmt(r.affinity)}%</span>
+        <span>회심 배율 ×{r.critMul}</span>
+        {r.element > 0 && <span>속성값 {fmt(r.element)}</span>}
+        {r.sharpness && <span>예리도 {SHARP_KO[r.sharpness]}</span>}
+      </div>
+      {r.notCounted.length > 0 && <p className="small warn">계산에 넣지 않은 스킬: {r.notCounted.join(", ")} (게임 수치를 확실히 몰라서)</p>}
+      <p className="muted small">스킬 수치는 게임 데이터에서 가져왔어요. 공식은 커뮤니티에서 쓰는 기댓값 공식이라 참고치로 봐 주세요.</p>
+    </>
+  );
+}
+
+/** 계산 가정. active: 지금 빌드에서 효과가 있는 조건 (나머지는 "다른 조건" 아래) */
+export function DamageSettingsEditor({
+  settings,
+  setSettings,
+  active,
+  kind,
+}: {
+  settings: DamageSettings;
+  setSettings: (fn: (s: DamageSettings) => DamageSettings) => void;
+  active: Condition[];
+  kind: keyof typeof DEFAULT_MOTION | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const edit = (patch: Partial<DamageSettings>) => setSettings((s) => ({ ...defaultDamageSettings(), ...s, ...patch }));
+  const setUptime = (c: Condition, v: number) => setSettings((s) => ({ ...defaultDamageSettings(), ...s, uptime: { ...s.uptime, [c]: v } }));
+  const slider = (c: (typeof CONDITIONS)[number]) => (
+    <label key={c.id} className="uptime">
+      <span>{c.label}</span>
+      <input type="range" min={0} max={100} step={5} value={Math.round(uptimeOf(settings, c.id) * 100)} onChange={(e) => setUptime(c.id, Number(e.target.value) / 100)} />
+      <span className="num">{pct(uptimeOf(settings, c.id))}</span>
+    </label>
+  );
+  const shown = CONDITIONS.filter((c) => active.includes(c.id));
+  return (
+    <div className="damage-settings">
+      {shown.length > 0 && (
+        <>
+          <h3>조건부 스킬 가동률</h3>
+          {shown.map(slider)}
+        </>
+      )}
+      <button type="button" className="link small" onClick={() => setOpen((o) => !o)}>
+        {open ? "계산 가정 접기" : "계산 가정 바꾸기 (약점 비율·육질·모션값·예리도)"}
+      </button>
+      {open && (
+        <div className="assumptions small">
+          <label className="uptime">
+            <span>약점 부위를 때리는 비율 (약점 특효)</span>
+            <input type="range" min={0} max={100} step={5} value={Math.round(settings.weakPoint * 100)} onChange={(e) => edit({ weakPoint: Number(e.target.value) / 100 })} />
+            <span className="num">{pct(settings.weakPoint)}</span>
+          </label>
+          <label className="uptime">
+            <span>상처를 때리는 비율</span>
+            <input type="range" min={0} max={100} step={5} value={Math.round(settings.wound * 100)} onChange={(e) => edit({ wound: Number(e.target.value) / 100 })} />
+            <span className="num">{pct(settings.wound)}</span>
+          </label>
+          <label className="num-row">
+            물리 육질 <input type="number" min={1} max={100} value={settings.rawHitzone} onChange={(e) => edit({ rawHitzone: Number(e.target.value) || 1 })} />
+          </label>
+          <label className="num-row">
+            속성 육질 <input type="number" min={0} max={100} value={settings.elementHitzone} onChange={(e) => edit({ elementHitzone: Number(e.target.value) || 0 })} />
+          </label>
+          <label className="num-row">
+            평균 모션값{" "}
+            <input
+              type="number"
+              min={1}
+              max={300}
+              placeholder={kind ? String(DEFAULT_MOTION[kind]) : ""}
+              value={settings.motion ?? ""}
+              onChange={(e) => edit({ motion: e.target.value === "" ? null : Number(e.target.value) || null })}
+            />
+            <span className="muted"> 비우면 무기종 기본값{kind ? ` (${DEFAULT_MOTION[kind]})` : ""} — 물리와 속성의 비중을 정해요</span>
+          </label>
+          <label className="num-row">
+            예리도{" "}
+            <select value={settings.sharpness} onChange={(e) => edit({ sharpness: e.target.value as "auto" | SharpColor })}>
+              <option value="auto">자동 (장인 포함 가장 높은 색 유지)</option>
+              {[...SHARP_COLORS].reverse().map((c) => (
+                <option key={c} value={c}>
+                  {SHARP_KO[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <h3>다른 조건</h3>
+          {CONDITIONS.filter((c) => !active.includes(c.id)).map(slider)}
+          <button type="button" className="ghost" onClick={() => setSettings(() => defaultDamageSettings())}>
+            기본값으로
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -2,8 +2,9 @@
 // 장식주가 무한이라 호석의 가치 = 스킬 + 슬롯. 목표 빌드에서는 "그 호석을 넣었을 때 남는 슬롯"으로 비교한다.
 
 import type { OwnedTalisman } from "../data/talismans.ts";
+import { ARMOR_PARTS } from "../data/schema.ts";
 import type { SearchInput, Solver } from "./search.ts";
-import { search } from "./search.ts";
+import { damageRelevantSkills, search } from "./search.ts";
 import { slotsCover } from "./talismanPool.ts";
 
 // ---------------- 정리 ----------------
@@ -45,18 +46,28 @@ export function dominatedTalismans(list: OwnedTalisman[]): Dominated[] {
 
 // ---------------- 목표 빌드별 순위 ----------------
 
-export type Outcome = { ok: boolean; spareSlots: number; defense: number };
+/** damage: 대미지 목표일 때 1타 기대 대미지 */
+export type Outcome = { ok: boolean; spareSlots: number; defense: number; damage?: number };
+
+const FAILED: Outcome = { ok: false, spareSlots: 0, defense: 0 };
 
 const outcomeOf = (input: SearchInput, solve: Solver): Outcome => {
   const out = search({ ...input, limit: 1 }, solve);
   const hit = out.hits[0];
-  return hit ? { ok: true, spareSlots: hit.spareSlots, defense: hit.defense } : { ok: false, spareSlots: 0, defense: 0 };
+  return hit ? { ok: true, spareSlots: hit.spareSlots, defense: hit.defense, ...(hit.damage !== undefined ? { damage: hit.damage } : {}) } : FAILED;
 };
 
-/** a 가 b 보다 나으면 양수 */
+/** a 가 b 보다 나으면 양수. 대미지는 0.01% 안쪽 차이는 같다고 본다 */
 export function compareOutcome(a: Outcome, b: Outcome): number {
   if (a.ok !== b.ok) return a.ok ? 1 : -1;
   if (!a.ok) return 0;
+  if (a.damage !== undefined && b.damage !== undefined) {
+    const d = a.damage - b.damage;
+    if (Math.abs(d) > 1e-4 * Math.max(a.damage, b.damage)) return d;
+  } else if (a.damage !== undefined || b.damage !== undefined) {
+    // 대미지를 계산하지 못한(생략한) 쪽을 뒤로
+    return a.damage !== undefined ? 1 : -1;
+  }
   return a.spareSlots - b.spareSlots || a.defense - b.defense;
 }
 
@@ -64,6 +75,8 @@ export type RankEntry = {
   /** 같은 결과를 내는 호석들 (목록 순번). 이 목표에 관계있는 스킬·슬롯이 같은 것끼리 묶음 */
   indices: number[];
   outcome: Outcome;
+  /** 대미지 목표: 상위 빌드의 방어구 안에서만 계산한 값이면 true (전체 탐색이 아님) */
+  estimated?: boolean;
 };
 
 export type Ranking = {
@@ -72,10 +85,13 @@ export type Ranking = {
   entries: RankEntry[];
   /** 이 목표에 아무것도 보태지 않는 호석 수 (스킬 무관·슬롯 없음) */
   irrelevant: number;
+  /** 대미지 목표: 다른 호석에 완전히 밀려서 계산을 건너뛴 호석 수 */
+  skipped?: number;
 };
 
 /** 목표 빌드에서 보유 호석 하나하나를 꽂았을 때의 결과로 순위. onProgress(끝낸 수, 전체) */
 export function rankTalismans(input: SearchInput, solve: Solver, onProgress?: (done: number, total: number) => void): Ranking {
+  if (input.damage) return rankByDamage(input, solve, onProgress);
   const relevant = new Set(input.required.map((r) => r.skillId));
   const keyOf = (t: OwnedTalisman) =>
     JSON.stringify([
@@ -107,6 +123,88 @@ export function rankTalismans(input: SearchInput, solve: Solver, onProgress?: (d
   });
   entries.sort((a, b) => compareOutcome(b.outcome, a.outcome) || a.indices[0] - b.indices[0]);
   return { baseline, entries, irrelevant };
+}
+
+/** 대미지 목표에 관계있는 스킬·슬롯이 같은 호석끼리 묶음 */
+function classesOf(input: SearchInput, relevant: Set<number>) {
+  const keyOf = (t: OwnedTalisman) =>
+    JSON.stringify([
+      t.skills.filter((s) => relevant.has(s.skillId)).map((s) => [s.skillId, s.level]).sort((a, b) => a[0] - b[0]),
+      t.slots.map((s) => `${s.kind[0]}${s.size}`).sort(),
+    ]);
+  const groups = new Map<string, number[]>();
+  let irrelevant = 0;
+  input.talismans.forEach((t, i) => {
+    if (!t.slots.length && !t.skills.some((s) => relevant.has(s.skillId))) {
+      irrelevant++;
+      return;
+    }
+    const k = keyOf(t);
+    groups.set(k, [...(groups.get(k) ?? []), i]);
+  });
+  return { classes: [...groups.values()], irrelevant };
+}
+
+/** 관계있는 스킬만 남긴 호석 */
+const relevantPart = (t: OwnedTalisman, relevant: Set<number>): OwnedTalisman => ({ ...t, skills: t.skills.filter((s) => relevant.has(s.skillId)) });
+
+/**
+ * 대미지 목표의 순위. 호석마다 전체 탐색을 하면 느려서(한 번에 0.5~1초):
+ *   1) 다른 호석에 완전히 밀리는 호석은 건너뛴다 (그 호석보다 나을 수 없음)
+ *   2) 나머지는 "모든 호석·호석 없음으로 찾은 상위 빌드들"에 나온 방어구 안에서만 골라 빠르게 계산
+ *   3) 위의 REFINE 개는 전체 방어구로 다시 계산
+ */
+const REFINE = 3;
+/** 빠른 계산에서 조건을 못 맞춘 호석을 전체 탐색하는 최대 수 (넘으면 "가능, 대미지 계산 생략") */
+const MAX_FALLBACK = 8;
+
+function rankByDamage(input: SearchInput, solve: Solver, onProgress?: (done: number, total: number) => void): Ranking {
+  const relevant = new Set(damageRelevantSkills(input));
+  const { classes, irrelevant } = classesOf(input, relevant);
+  const rep = (c: number[]) => relevantPart(input.talismans[c[0]], relevant);
+  const front = classes.filter((a) => !classes.some((b) => b !== a && talismanCovers(rep(b), rep(a)) && !talismanCovers(rep(a), rep(b))));
+  const total = front.length + 2 + Math.min(REFINE, front.length);
+  let done = 0;
+  const tick = () => onProgress?.(++done, total);
+
+  const withAll = search({ ...input, includeCrafted: false, limit: 5 }, solve);
+  tick();
+  const start = withAll.hits[0]?.build;
+  // 비슷한 문제를 여러 번 푸니까, 전체 최선 빌드에서 출발해 두 번만 다시 계산
+  const fast = (over: Partial<SearchInput>): SearchInput => ({ ...input, ...over, damage: { ...input.damage!, iterations: 2, ...(start ? { start } : {}) } });
+  const noTalisman = search(fast({ talismans: [], limit: 3 }), solve);
+  tick();
+  const baseline: Outcome = noTalisman.hits[0]
+    ? { ok: true, spareSlots: noTalisman.hits[0].spareSlots, defense: noTalisman.hits[0].defense, damage: noTalisman.hits[0].damage }
+    : FAILED;
+  const pool = new Set<number>();
+  for (const h of [...noTalisman.hits, ...withAll.hits]) for (const p of ARMOR_PARTS) pool.add(h.build.armor[p]!.pieceId);
+
+  const entries: RankEntry[] = [];
+  let fallbacks = 0;
+  for (const indices of front) {
+    const t = input.talismans[indices[0]];
+    const one = { talismans: [t], includeCrafted: false };
+    let outcome = pool.size ? outcomeOf(fast({ ...one, onlyArmor: [...pool] }), solve) : FAILED;
+    let estimated = outcome.ok;
+    if (!outcome.ok && search({ ...input, ...one, damage: undefined, limit: 1 }, solve).status === "ok") {
+      // 상위 빌드의 방어구로는 안 되지만 다른 방어구로는 조건을 맞춤 → 전체 탐색 (느려서 몇 개까지만)
+      outcome = fallbacks++ < MAX_FALLBACK ? outcomeOf(fast(one), solve) : { ok: true, spareSlots: 0, defense: 0 };
+      estimated = false;
+    }
+    entries.push({ indices, outcome, estimated });
+    tick();
+  }
+  entries.sort((a, b) => compareOutcome(b.outcome, a.outcome) || a.indices[0] - b.indices[0]);
+  for (const e of entries.slice(0, REFINE)) {
+    const full = outcomeOf(fast({ talismans: [input.talismans[e.indices[0]]], includeCrafted: false }), solve);
+    if (compareOutcome(full, e.outcome) >= 0) e.outcome = full;
+    e.estimated = false;
+    tick();
+  }
+  entries.sort((a, b) => compareOutcome(b.outcome, a.outcome) || a.indices[0] - b.indices[0]);
+  const skipped = classes.filter((c) => !front.includes(c)).reduce((a, c) => a + c.length, 0);
+  return { baseline, entries, irrelevant, skipped };
 }
 
 const strength = (t: OwnedTalisman) => t.skills.reduce((a, s) => a + s.level, 0) * 10 + t.slots.reduce((a, s) => a + s.size, 0);

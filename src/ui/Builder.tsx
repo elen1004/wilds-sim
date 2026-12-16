@@ -7,6 +7,7 @@ import { armorSlots, emptyBuild, PART_LABEL, summarize } from "../core/build.ts"
 import type { Build, BuildSummary, DecoList, GameIndex } from "../core/build.ts";
 import type { OwnedArtian, Profile } from "../core/profile.ts";
 import { artianLabel } from "../core/profile.ts";
+import { DamagePanel, resolveWeapon } from "./Damage.tsx";
 import { Picker } from "./Picker.tsx";
 import type { PickerItem } from "./Picker.tsx";
 import { SPECIAL_LABEL, slotMark, slotsText, talismanLabel, WEAPON_KIND_LABEL } from "./labels.ts";
@@ -40,6 +41,7 @@ export function Builder({ ix, profile, updateProfile, goInventory }: { ix: GameI
   const effective = useMemo(() => applyProfile(build, profile), [build, profile]);
   const summary = useMemo(() => summarize(effective, ix), [effective, ix]);
   const artian = build.artianUid ? profile.artian.find((a) => a.uid === build.artianUid) : undefined;
+  const weaponForDamage = useMemo(() => resolveWeapon(ix, effective.weaponId, effective.artianUid, profile), [ix, effective, profile]);
 
   const update = (fn: (b: Build) => Build) => setBuild((b) => fn(structuredClone(b)));
 
@@ -58,7 +60,10 @@ export function Builder({ ix, profile, updateProfile, goInventory }: { ix: GameI
         ))}
         <TalismanRow ix={ix} build={build} update={update} talismans={profile.talismans} goInventory={goInventory} />
       </section>
-      <SummaryPanel ix={ix} summary={summary} />
+      <div className="side">
+        <DamagePanel ix={ix} summary={summary} weapon={weaponForDamage} />
+        <SummaryPanel ix={ix} summary={summary} />
+      </div>
     </div>
   );
 }

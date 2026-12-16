@@ -1,0 +1,334 @@
+// M4 기대 대미지 (근접 무기).
+//
+// 스킬 수치는 게임 데이터(SkillData, Skill.params)에서 읽고, 여기서는 수치 4개의 뜻만 정한다.
+// 공식 (한 번 때릴 때의 기댓값, 모든 값은 표시값이 아닌 실제값):
+//   물리 = (무기 공격력 × 배율들 + 더하기들) × 예리도 물리 보정 × 회심 기댓값
+//   회심 기댓값 = 회심률 ≥ 0 이면 1 + 회심률 × (회심 배율 − 1), 음수면 1 − |회심률| × 0.25
+//   속성 = (무기 속성값 × 배율 + 더하기) × 예리도 속성 보정   (속성은 회심을 타지 않는 것으로 봄)
+//   1타 대미지 = 물리 × 모션값/100 × 물리 육질/100 + 속성 × 속성 육질/100
+// 조건부 스킬은 "가동률"(0~1)만큼 효과를 평균낸다 (예: 도전자 50% → 공격력 +20 × 0.5).
+// 확실한 수치를 못 구한 스킬(연격·회심격【속성】 등)은 계산에 넣지 않고 따로 알려 준다.
+
+import type { Sharpness, SkillLevel, Weapon, WeaponKind } from "../data/schema.ts";
+import type { BuildSummary, GameIndex } from "./build.ts";
+import type { ElementType } from "./profile.ts";
+
+// ---------------- 설정 ----------------
+
+export type SharpColor = keyof Sharpness;
+export const SHARP_COLORS: SharpColor[] = ["red", "orange", "yellow", "green", "blue", "white", "purple"];
+export const SHARP_KO: Record<SharpColor, string> = {
+  red: "빨강", orange: "주황", yellow: "노랑", green: "초록", blue: "파랑", white: "하양", purple: "보라",
+};
+const RAW_SHARP: Record<SharpColor, number> = { red: 0.5, orange: 0.75, yellow: 1, green: 1.05, blue: 1.2, white: 1.32, purple: 1.39 };
+const ELEMENT_SHARP: Record<SharpColor, number> = { red: 0.25, orange: 0.5, yellow: 0.75, green: 1, blue: 1.0625, white: 1.15, purple: 1.25 };
+
+/** 무기종별 평균 모션값 (가정치, 설정에서 바꿀 수 있음). 물리와 속성의 비중을 정한다 */
+export const DEFAULT_MOTION: Record<WeaponKind, number> = {
+  "great-sword": 90, "long-sword": 35, "sword-shield": 20, "dual-blades": 15, hammer: 45, "hunting-horn": 40,
+  lance: 30, gunlance: 30, "switch-axe": 35, "charge-blade": 35, "insect-glaive": 25, bow: 15, "light-bowgun": 15, "heavy-bowgun": 20,
+};
+export const MELEE: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
+  "great-sword", "long-sword", "sword-shield", "dual-blades", "hammer", "hunting-horn", "lance", "gunlance", "switch-axe", "charge-blade", "insect-glaive",
+]);
+
+export type Condition =
+  | "enraged" | "fullHealth" | "redHealth" | "counter" | "adrenaline" | "stamina" | "latent" | "guard" | "foray" | "draw"
+  | "overcome" | "meal" | "clash" | "burst" | "guts" | "ailment" | "bind";
+
+export const CONDITIONS: { id: Condition; label: string; uptime: number }[] = [
+  { id: "enraged", label: "몬스터 분노 중", uptime: 0.5 },
+  { id: "fullHealth", label: "체력 가득", uptime: 0.5 },
+  { id: "stamina", label: "스태미나 충분", uptime: 0.7 },
+  { id: "latent", label: "힘의 해방 발동 중", uptime: 0.4 },
+  { id: "redHealth", label: "체력에 붉은 부분", uptime: 0.2 },
+  { id: "counter", label: "역습 발동 중", uptime: 0.3 },
+  { id: "adrenaline", label: "교격 발동 중 (회피 성공 뒤)", uptime: 0.3 },
+  { id: "guard", label: "가드 뒤 (공격적인 방어)", uptime: 0.2 },
+  { id: "foray", label: "몬스터 독·마비 중", uptime: 0.2 },
+  { id: "draw", label: "발도 공격 비율", uptime: 0 },
+  { id: "overcome", label: "광룡증 극복 뒤 (흑식룡의 힘)", uptime: 0.6 },
+  { id: "meal", label: "고기 먹은 뒤 (암기소의 힘)", uptime: 0.5 },
+  { id: "clash", label: "힘 겨루기·상쇄 뒤 (벽수의 힘)", uptime: 0.15 },
+  { id: "burst", label: "연격 유지 (흉조룡의 힘)", uptime: 0.7 },
+  { id: "guts", label: "근성 발동 전 (주인의 혼)", uptime: 0.9 },
+  { id: "ailment", label: "내가 상태 이상 중 (주인의 분노)", uptime: 0.1 },
+  { id: "bind", label: "속박에서 풀린 뒤 (동봉룡의 반역)", uptime: 0.05 },
+];
+
+export type DamageSettings = {
+  /** 조건별 가동률 0~1 (없으면 기본값) */
+  uptime: Partial<Record<Condition, number>>;
+  /** 약점 부위(육질 45 이상)를 때리는 비율 — 약점 특효 */
+  weakPoint: number;
+  /** 상처를 때리는 비율 — 약점 특효 상처 추가분 */
+  wound: number;
+  rawHitzone: number;
+  elementHitzone: number;
+  /** 평균 모션값. null 이면 무기종 기본값 */
+  motion: number | null;
+  /** "auto" = 무기 예리도 + 장인으로 닿는 가장 높은 색을 유지한다고 봄 */
+  sharpness: "auto" | SharpColor;
+};
+
+export const defaultDamageSettings = (): DamageSettings => ({
+  uptime: {},
+  weakPoint: 0.8,
+  wound: 0.3,
+  rawHitzone: 60,
+  elementHitzone: 20,
+  motion: null,
+  sharpness: "auto",
+});
+
+export const uptimeOf = (s: DamageSettings, c: Condition): number => s.uptime[c] ?? CONDITIONS.find((x) => x.id === c)!.uptime;
+
+// ---------------- 스킬 효과 ----------------
+
+type Mods = {
+  /** 무기 공격력에 곱하는 배율 */
+  attackMul: number;
+  attackAdd: number;
+  affinity: number;
+  /** 회심 배율 (기본 1.25) */
+  critMul: number;
+  elementMul: number;
+  elementAdd: number;
+  /** 장인 레벨 */
+  handicraft: number;
+};
+
+type Ctx = { settings: DamageSettings; element: ElementType | null; levels: Map<string, number> };
+/** v = 그 레벨의 게임 수치 4개 */
+type Effect = { label?: string; condition?: Condition; apply: (m: Mods, v: number[], u: number, ctx: Ctx) => void };
+
+const ELEMENTS: ReadonlySet<string> = new Set(["fire", "water", "thunder", "ice", "dragon"]);
+
+const ELEMENT_ATTACK: Record<string, ElementType> = {
+  HunterSkill_005: "fire", HunterSkill_006: "water", HunterSkill_007: "ice", HunterSkill_008: "thunder", HunterSkill_009: "dragon",
+};
+
+/** 게임 스킬 이름표 → 효과. u = 가동률 (조건 없는 스킬은 1) */
+const EFFECTS: Record<string, Effect> = {
+  // 공격: [배율%, 더하기]
+  HunterSkill_000: { apply: (m, v) => { m.attackMul *= v[0] / 100; m.attackAdd += v[1]; } },
+  // 간파: [회심률]
+  HunterSkill_001: { apply: (m, v) => { m.affinity += v[0]; } },
+  // 슈퍼회심: [회심 배율%]
+  HunterSkill_002: { apply: (m, v) => { m.critMul = v[0] / 100; } },
+  // 약점 특효: [약점 회심률, 상처 추가 회심률]
+  HunterSkill_062: { apply: (m, v, _u, c) => { m.affinity += v[0] * c.settings.weakPoint + v[1] * c.settings.wound; } },
+  // 도전자: [공격, 회심률]
+  HunterSkill_058: { condition: "enraged", apply: (m, v, u) => { m.attackAdd += v[0] * u; m.affinity += v[1] * u; } },
+  // 완전 충전·앙심·역습·교격: [공격]
+  HunterSkill_059: { condition: "fullHealth", apply: (m, v, u) => { m.attackAdd += v[0] * u; } },
+  HunterSkill_060: { condition: "redHealth", apply: (m, v, u) => { m.attackAdd += v[0] * u; } },
+  HunterSkill_110: { condition: "counter", apply: (m, v, u) => { m.attackAdd += v[0] * u; } },
+  HunterSkill_115: { condition: "adrenaline", apply: (m, v, u) => { m.attackAdd += v[0] * u; } },
+  // 혼신: [회심률],  힘의 해방: [회심률, 스태미나]
+  HunterSkill_064: { condition: "stamina", apply: (m, v, u) => { m.affinity += v[0] * u; } },
+  HunterSkill_063: { condition: "latent", apply: (m, v, u) => { m.affinity += v[0] * u; } },
+  // 공격적인 방어: [배율%]
+  HunterSkill_028: { condition: "guard", apply: (m, v, u) => { m.attackMul *= 1 + (v[0] / 100 - 1) * u; } },
+  // 공세: [공격, 회심률]
+  HunterSkill_111: { condition: "foray", apply: (m, v, u) => { m.attackAdd += v[0] * u; m.affinity += v[1] * u; } },
+  // 발도술【기】: [회심률]
+  HunterSkill_029: { condition: "draw", apply: (m, v, u) => { m.affinity += v[0] * u; } },
+  // 장인: 레벨만 씀 (예리도 +10 × 레벨)
+  HunterSkill_014: { apply: () => {} },
+  // 시리즈·그룹 스킬
+  HunterSkill_183: { condition: "overcome", apply: (m, v, u) => { m.attackAdd += v[1] * u; } }, // 흑식룡의 힘 [감염 중, 극복 뒤]
+  HunterSkill_188: { condition: "meal", apply: (m, v, u) => { m.attackAdd += v[1] * u; } }, // 암기소의 힘 [시간, 공격]
+  HunterSkill_175: { condition: "clash", apply: (m, v, u) => { m.attackAdd += v[0] * u; } }, // 벽수의 힘 [공격, 시간]
+  HunterSkill_186: {
+    condition: "burst", // 흉조룡의 힘 [연장, 공격]: 연격이 있어야 의미가 있음
+    apply: (m, v, u, c) => { if ((c.levels.get("HunterSkill_114") ?? 0) > 0) m.attackAdd += v[1] * u; },
+  },
+  HunterSkill_205: { condition: "guts", apply: (m, v, u) => { m.attackMul *= 1 + (v[0] / 100 - 1) * u; } }, // 주인의 혼 [공격%, 방어%, ...]
+  HunterSkill_171: { condition: "ailment", apply: (m, v, u) => { m.attackAdd += v[0] * u; } }, // 주인의 분노 [공격]
+  HunterSkill_179: { condition: "bind", apply: (m, v, u) => { m.attackAdd += v[1] * u; } }, // 동봉룡의 반역 [시간, 공격]
+};
+for (const [key, element] of Object.entries(ELEMENT_ATTACK)) {
+  // 속성 공격 강화: [배율%, 더하기(실제값)] — 무기 속성이 같을 때만
+  EFFECTS[key] = { apply: (m, v, _u, c) => { if (c.element === element) { m.elementMul *= v[0] / 100; m.elementAdd += v[1]; } } };
+}
+
+/** 대미지에 영향이 있지만 수치를 확실히 몰라 계산에 넣지 않은 스킬 */
+const NOT_COUNTED = new Set([
+  "연격", "회심격【속성】", "전화위복", "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
+  "화룡의 힘", "해룡의 와뢰", "염옥소의 반역", "오메가 공명", "거극룡의 묵시록", "암흑기사의 증표", "모피의 고양", "천인룡의 투지",
+  "화무의 기도", "용화의 기도", "몽화의 기도", "축요의 기도", "눈사자의 투지", "권의 극에 달한 자",
+]);
+
+// ---------------- 무기 ----------------
+
+export type WeaponStats = {
+  kind: WeaponKind;
+  /** 실제 공격력 */
+  attack: number;
+  affinity: number;
+  /** 실제 속성값 (표시값 / 10) */
+  element: { type: ElementType; value: number } | null;
+  sharpness: Sharpness | null;
+  handicraft: number[];
+};
+
+/** 아티아 무기는 프로필 값 (속성은 표시값으로 저장돼 있어서 /10) */
+export function weaponStats(
+  weapon: Weapon,
+  artian?: { attack: number | null; affinity: number | null; element: { type: ElementType; value: number } | null } | null,
+): WeaponStats {
+  const own = weapon.specials.find((s) => s.kind === "element" && !s.hidden);
+  const baseElement = own ? { type: own.type as ElementType, value: own.value } : null;
+  const element = artian ? (artian.element ? { type: artian.element.type, value: artian.element.value / 10 } : null) : baseElement;
+  return {
+    kind: weapon.kind,
+    attack: artian?.attack ?? weapon.attack,
+    affinity: artian?.affinity ?? weapon.affinity,
+    // 상태 이상(독·마비 등)은 속성 대미지가 아니라서 뺀다
+    element: element && ELEMENTS.has(element.type) ? element : null,
+    sharpness: weapon.sharpness,
+    handicraft: weapon.handicraft,
+  };
+}
+
+/** 장인 레벨까지 늘린 예리도에서 가장 높은 색. 예리도 정보가 없으면(R8 아티아) 하양으로 봄 */
+export function topSharpness(w: WeaponStats, handicraftLevel: number): SharpColor | null {
+  if (!MELEE.has(w.kind)) return null;
+  if (!w.sharpness) return "white";
+  const bar = SHARP_COLORS.map((c) => w.sharpness![c]);
+  let top = bar.reduce((t, v, i) => (v > 0 ? i : t), 0);
+  // handicraft = 장인 10 포인트 단위로, 지금 가장 높은 색부터 차례로 늘어나는 양
+  let left = handicraftLevel;
+  let color = top;
+  for (const n of w.handicraft) {
+    if (left <= 0) break;
+    const take = Math.min(n, left);
+    if (take > 0) top = color;
+    left -= take;
+    color++;
+  }
+  return SHARP_COLORS[Math.min(top, SHARP_COLORS.length - 1)];
+}
+
+// ---------------- 계산 ----------------
+
+export type DamageResult = {
+  /** 1타 기대 대미지 (가정치 기준) */
+  hit: number;
+  /** 물리 기댓값 (모션값 100, 육질 100 기준) */
+  efr: number;
+  /** 속성 기댓값 (육질 100 기준) */
+  efe: number;
+  attack: number;
+  affinity: number;
+  critMul: number;
+  element: number;
+  sharpness: SharpColor | null;
+  /** 효과를 반영한 조건 */
+  conditions: Condition[];
+  /** 빌드에 있지만 계산에 넣지 않은 스킬 이름 */
+  notCounted: string[];
+  melee: boolean;
+};
+
+/** levels: 게임 스킬 이름표 → 레벨 (시리즈·그룹 스킬은 발동 레벨) */
+export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<string, number>, settings: DamageSettings): DamageResult {
+  const m: Mods = { attackMul: 1, attackAdd: 0, affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0 };
+  const ctx: Ctx = { settings, element: w.element?.type ?? null, levels };
+  const conditions: Condition[] = [];
+  const notCounted: string[] = [];
+  for (const [key, level] of levels) {
+    if (level <= 0) continue;
+    if (key === "HunterSkill_014") m.handicraft = level;
+    const e = EFFECTS[key];
+    const values = di.params.get(key)?.[level - 1];
+    if (!e || !values) {
+      const name = di.nameOf.get(key);
+      if (name && NOT_COUNTED.has(name)) notCounted.push(name);
+      continue;
+    }
+    const u = e.condition ? uptimeOf(settings, e.condition) : 1;
+    if (e.condition && !conditions.includes(e.condition)) conditions.push(e.condition);
+    e.apply(m, values, u, ctx);
+  }
+  const attack = w.attack * m.attackMul + m.attackAdd;
+  const affinity = Math.max(-100, Math.min(100, m.affinity));
+  const critFactor = affinity >= 0 ? 1 + (affinity / 100) * (m.critMul - 1) : 1 - (-affinity / 100) * 0.25;
+  const sharp = settings.sharpness === "auto" ? topSharpness(w, m.handicraft) : MELEE.has(w.kind) ? settings.sharpness : null;
+  const rawSharp = sharp ? RAW_SHARP[sharp] : 1;
+  const elemSharp = sharp ? ELEMENT_SHARP[sharp] : 1;
+  const element = w.element ? w.element.value * m.elementMul + m.elementAdd : 0;
+  const efr = attack * rawSharp * critFactor;
+  const efe = element * elemSharp;
+  const motion = settings.motion ?? DEFAULT_MOTION[w.kind];
+  const hit = (efr * motion * settings.rawHitzone) / 10000 + (efe * settings.elementHitzone) / 100;
+  return { hit, efr, efe, attack, affinity, critMul: m.critMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
+}
+
+export type DamageIndex = {
+  /** 앱 스킬 id → 게임 스킬 이름표 */
+  keyOf: Map<number, string>;
+  nameOf: Map<string, string>;
+  /** 게임 스킬 이름표 → 레벨별 수치 */
+  params: Map<string, number[][]>;
+  /** 대미지 계산에 들어가는 스킬 id (탐색 목표용) */
+  damageSkills: number[];
+};
+
+const cache = new WeakMap<GameIndex, DamageIndex>();
+
+export function damageIndex(ix: GameIndex): DamageIndex {
+  const hit = cache.get(ix);
+  if (hit) return hit;
+  const keyOf = new Map<number, string>();
+  const nameOf = new Map<string, string>();
+  const params = new Map<string, number[][]>();
+  for (const s of ix.data.skills) {
+    if (!s.params) continue;
+    keyOf.set(s.id, s.params.key);
+    nameOf.set(s.params.key, s.name.ko);
+    params.set(s.params.key, s.params.values);
+  }
+  const damageSkills = ix.data.skills.filter((s) => s.params && EFFECTS[s.params.key]).map((s) => s.id);
+  const out = { keyOf, nameOf, params, damageSkills };
+  cache.set(ix, out);
+  return out;
+}
+
+/** 스킬 id·레벨 목록 → 이름표·레벨 */
+export function levelsByKey(ix: GameIndex, skills: SkillLevel[]): Map<string, number> {
+  const { keyOf } = damageIndex(ix);
+  const out = new Map<string, number>();
+  for (const s of skills) {
+    const key = keyOf.get(s.skillId);
+    if (key) out.set(key, Math.max(out.get(key) ?? 0, s.level));
+  }
+  return out;
+}
+
+/** 빌더 계산 결과로 대미지 */
+export function damageOfSummary(ix: GameIndex, summary: BuildSummary, w: WeaponStats, settings: DamageSettings): DamageResult {
+  const di = damageIndex(ix);
+  const levels = levelsByKey(ix, [
+    ...summary.skills.map((s) => ({ skillId: s.skillId, level: s.level })),
+    ...summary.bonuses.map((b) => ({ skillId: b.skillId, level: b.level })),
+  ]);
+  return damageFromLevels(di, w, levels, settings);
+}
+
+/** 게임 화면 공격력 = 실제 공격력 × 무기종 배율. 배율은 무기 데이터(표시값 / 실제값)에서 구한다 */
+export function displayFactor(ix: GameIndex, kind: WeaponKind): number {
+  const ratios = ix.data.weapons.filter((w) => w.kind === kind && w.attack > 0 && w.attackDisplay > 0).map((w) => w.attackDisplay / w.attack);
+  if (!ratios.length) return 1;
+  ratios.sort((a, b) => a - b);
+  return Math.round(ratios[Math.floor(ratios.length / 2)] * 10) / 10;
+}
+
+/** 조건부 효과를 모두 끈 설정 (게임 장비 화면에 나오는 상시 값과 비교용) */
+export const alwaysOnSettings = (s: DamageSettings): DamageSettings => ({
+  ...s,
+  uptime: Object.fromEntries(CONDITIONS.map((c) => [c.id, 0])),
+  weakPoint: 0,
+  wound: 0,
+});

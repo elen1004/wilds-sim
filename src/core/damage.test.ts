@@ -1,0 +1,130 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { GameData } from "../data/schema.ts";
+import type { OwnedTalisman } from "../data/talismans.ts";
+import { makeIndex, summarize } from "./build.ts";
+import type { DamageSettings, WeaponStats } from "./damage.ts";
+import { damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
+import { loadSolver } from "./highs.ts";
+import type { SearchInput, Solver } from "./search.ts";
+import { checkHit, search } from "./search.ts";
+import { rankTalismans } from "./talismanTools.ts";
+
+const data = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "public", "data", "wilds-data.json"), "utf8")) as GameData;
+const ix = makeIndex(data);
+const di = damageIndex(ix);
+const sid = (ko: string) => {
+  const s = data.skills.find((x) => x.name.ko === ko);
+  if (!s) throw new Error(`스킬 ${ko} 없음`);
+  return s.id;
+};
+const wid = (ko: string) => data.weapons.find((x) => x.name.ko === ko)!.id;
+const levels = (o: Record<string, number>) => levelsByKey(ix, Object.entries(o).map(([n, level]) => ({ skillId: sid(n), level })));
+
+const plain: WeaponStats = {
+  kind: "great-sword",
+  attack: 200,
+  affinity: 0,
+  element: null,
+  sharpness: { red: 50, orange: 50, yellow: 50, green: 50, blue: 50, white: 50, purple: 0 },
+  handicraft: [5],
+};
+const exact: DamageSettings = { ...defaultDamageSettings(), weakPoint: 1, wound: 0 };
+
+describe("대미지 공식", () => {
+  it("스킬 수치가 게임 데이터에서 온다", () => {
+    expect(ix.skill.get(sid("공격"))!.params!.values[4]).toEqual([104, 9, 0, 0]);
+    expect(ix.skill.get(sid("슈퍼회심"))!.params!.values[4][0]).toBe(140);
+    expect(di.damageSkills).toContain(sid("도전자"));
+    expect(di.damageSkills).not.toContain(sid("연격")); // 수치를 몰라 계산 안 함
+  });
+
+  it("공격·간파·슈퍼회심·약점 특효 손계산과 같음", () => {
+    const r = damageFromLevels(di, plain, levels({ 공격: 5, 간파: 5, 슈퍼회심: 5, "약점 특효": 5 }), exact);
+    // 공격력 200 × 1.04 + 9 = 217, 회심률 20 + 30 = 50%, 회심 1.4 → 1 + 0.5 × 0.4 = 1.2, 하양 1.32
+    expect(r.attack).toBeCloseTo(217, 6);
+    expect(r.affinity).toBe(50);
+    expect(r.sharpness).toBe("white");
+    expect(r.efr).toBeCloseTo(217 * 1.32 * 1.2, 6);
+    // 1타 = 물리 × 모션값 90/100 × 육질 60/100
+    expect(r.hit).toBeCloseTo(217 * 1.32 * 1.2 * 0.9 * 0.6, 6);
+  });
+
+  it("조건부 스킬은 가동률만큼", () => {
+    const s = { ...exact, uptime: { enraged: 0.5 } };
+    const r = damageFromLevels(di, plain, levels({ 도전자: 5 }), s);
+    expect(r.attack).toBeCloseTo(210, 6);
+    expect(r.affinity).toBeCloseTo(7.5, 6);
+    expect(r.conditions).toEqual(["enraged"]);
+  });
+
+  it("마이너스 회심, 속성 강화, 예리도", () => {
+    const neg = damageFromLevels(di, { ...plain, affinity: -20 }, new Map(), exact);
+    expect(neg.efr).toBeCloseTo(200 * 1.32 * 0.95, 6);
+    const fire: WeaponStats = { ...plain, kind: "dual-blades", element: { type: "fire", value: 30 } };
+    const r = damageFromLevels(di, fire, levels({ "불속성 공격 강화": 3, "물속성 공격 강화": 3 }), exact);
+    expect(r.element).toBeCloseTo(30 * 1.2 + 6, 6);
+    expect(r.efe).toBeCloseTo((30 * 1.2 + 6) * 1.15, 6);
+    // 예리도 노랑까지, 장인 [4, 1]: 장인 4 까지 노랑, 5 에서 초록
+    const bone: WeaponStats = { ...plain, sharpness: { red: 50, orange: 80, yellow: 70, green: 0, blue: 0, white: 0, purple: 0 }, handicraft: [4, 1] };
+    expect(topSharpness(bone, 4)).toBe("yellow");
+    expect(topSharpness(bone, 5)).toBe("green");
+    expect(topSharpness({ ...plain, sharpness: null }, 0)).toBe("white"); // R8 아티아
+  });
+
+  it("아티아 속성은 표시값 / 10, 상태 이상은 속성 대미지 아님", () => {
+    const w = ix.weapon.get(wid("아티아 쌍검 (R8)"))!;
+    expect(weaponStats(w, { attack: 190, affinity: 5, element: { type: "fire", value: 300 } }).element).toEqual({ type: "fire", value: 30 });
+    expect(weaponStats(w, { attack: 190, affinity: 5, element: { type: "poison", value: 300 } }).element).toBeNull();
+  });
+
+  it("계산하지 않은 스킬을 알려 줌", () => {
+    const r = damageFromLevels(di, plain, levels({ 연격: 3, 공격: 1 }), exact);
+    expect(r.notCounted).toEqual(["연격"]);
+  });
+});
+
+describe("대미지 목표 탐색", () => {
+  let solve: Solver;
+  beforeAll(async () => {
+    solve = await loadSolver();
+  });
+
+  const talismans: OwnedTalisman[] = [
+    { rarity: 8, skills: [{ skillId: sid("공격"), level: 3 }], slots: [{ kind: "weapon", size: 1 }, { kind: "armor", size: 1 }], favorite: false },
+    { rarity: 7, skills: [{ skillId: sid("간파"), level: 2 }], slots: [{ kind: "armor", size: 2 }], favorite: false },
+    { rarity: 6, skills: [{ skillId: sid("귀마개"), level: 2 }], slots: [], favorite: false },
+  ];
+  const weapon = weaponStats(ix.weapon.get(wid("아티아 대검 (R8)"))!, { attack: 250, affinity: 5, element: null });
+  const input = (over: Partial<SearchInput> = {}): SearchInput => ({
+    ix,
+    weaponId: wid("아티아 대검 (R8)"),
+    talismans,
+    transcended: [],
+    required: [{ skillId: sid("귀마개"), level: 3 }],
+    damage: { weapon, settings: defaultDamageSettings() },
+    limit: 3,
+    ...over,
+  });
+
+  it("조건을 지키고, 대미지 순으로, 슬롯 목표의 최선보다 대미지가 크거나 같음", () => {
+    const out = search(input(), solve);
+    expect(out.status).toBe("ok");
+    for (const h of out.hits) {
+      expect(checkHit(input(), h)).toEqual([]);
+      expect(h.damage).toBeCloseTo(damageOfSummary(ix, summarize(h.build, ix), weapon, defaultDamageSettings()).hit, 9);
+    }
+    const ds = out.hits.map((h) => h.damage!);
+    expect([...ds].sort((a, b) => b - a)).toEqual(ds);
+    const slotBest = search({ ...input(), damage: undefined, limit: 1 }, solve).hits[0];
+    expect(ds[0]).toBeGreaterThanOrEqual(damageOfSummary(ix, summarize(slotBest.build, ix), weapon, defaultDamageSettings()).hit);
+  });
+
+  it("호석 순위 1위 = 모든 호석으로 찾은 최선", () => {
+    const r = rankTalismans(input(), solve);
+    const best = search({ ...input(), includeCrafted: false, limit: 1 }, solve).hits[0];
+    expect(r.entries[0].outcome.damage).toBeCloseTo(best.damage!, 6);
+    expect(r.entries[0].estimated).toBe(false);
+  });
+});

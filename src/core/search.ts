@@ -10,6 +10,7 @@
 //   슬롯: 크기 j 장식주를 크기 k(≥ j) 슬롯에 몇 개 넣는지(u)까지 변수로 두고, 크기별 슬롯 수를 넘지 않게
 //     (무기·방어구 슬롯 따로). 그래서 "남는 슬롯"이 실제 배치와 정확히 같다.
 // 목표 (최대화): 남는 슬롯 크기 합 × 1000 + 방어력(최대 강화)
+//   대미지 목표(M4)면 그 위에 "스킬 레벨 l 이상" 이진 변수마다 대미지 로그 증가분을 더한다 (아래 "대미지 목표").
 //
 // 문제를 작게 만들려고, 원하는 스킬·슬롯·방어력이 모두 같거나 낮은(지배되는) 방어구·호석은 미리 뺀다.
 // 결과는 build.ts 의 summarize() 로 다시 계산해서 조건을 만족하는지 확인한다.
@@ -19,6 +20,8 @@ import { ARMOR_PARTS } from "../data/schema.ts";
 import type { OwnedTalisman, SlotKind } from "../data/talismans.ts";
 import type { Build, DecoList, GameIndex, WeaponBonus } from "./build.ts";
 import { armorSlots, summarize } from "./build.ts";
+import type { DamageSettings, WeaponStats } from "./damage.ts";
+import { damageFromLevels, damageIndex, damageOfSummary, levelsByKey } from "./damage.ts";
 import type { PoolIndex } from "./talismanPool.ts";
 import { rarityForRequirement, slotsCover } from "./talismanPool.ts";
 
@@ -38,10 +41,21 @@ export type SearchInput = {
   fixed?: Partial<Record<ArmorPart, number>>;
   /** 쓰지 않을 방어구 id */
   excluded?: number[];
+  /** 있으면 이 방어구 id 중에서만 고른다 (호석 순위의 빠른 계산용) */
+  onlyArmor?: number[];
   /** 제작 호석도 후보로 (기본 true) */
   includeCrafted?: boolean;
   /** 결과 개수 (기본 5) */
   limit?: number;
+  /** 있으면 조건을 지키는 빌드 중 기대 대미지가 가장 큰 것을 찾는다 */
+  damage?: {
+    weapon: WeaponStats;
+    settings: DamageSettings;
+    /** 가치 다시 계산 반복 횟수 (기본 5) */
+    iterations?: number;
+    /** 첫 기준 빌드 (없으면 필수 스킬만) — 비슷한 문제를 여러 번 풀 때 빨리 수렴하게 */
+    start?: Build;
+  };
 };
 
 export type SearchHit = {
@@ -49,6 +63,8 @@ export type SearchHit = {
   /** 남는 슬롯 크기 합 (무기·방어구·호석) */
   spareSlots: number;
   defense: number;
+  /** 대미지 목표일 때 1타 기대 대미지 */
+  damage?: number;
 };
 
 export type SearchOutput =
@@ -58,7 +74,11 @@ export type SearchOutput =
 export type SearchStats = { armor: number; talismans: number; decorations: number; solves: number; ms: number };
 
 /** LP 텍스트를 풀어서 변수 값을 돌려주는 함수 (브라우저는 Web Worker 의 HiGHS, 테스트는 Node 의 HiGHS) */
-export type Solver = (lp: string) => { status: string; values: Record<string, number> };
+/** gap: 최적과의 허용 상대 차이 (대미지 목표에서 속도를 위해 조금 느슨하게) */
+export type Solver = (lp: string, opts?: { gap?: number }) => { status: string; values: Record<string, number> };
+
+/** 대미지 목표의 허용 차이: 목표값의 0.1% ≈ 대미지 0.06% */
+const DAMAGE_GAP = 1e-3;
 
 // ---------------- 후보 ----------------
 
@@ -114,6 +134,8 @@ type ModelOptions = {
   objectiveNeed?: number;
   /** 보유·제작 호석 대신 이 가상 호석 중 하나를 반드시 쓰고, strength 가 가장 낮은 것을 고른다 */
   virtual?: VirtualTalisman[];
+  /** 대미지 목표: needs 순번 → 레벨 1, 2, … 에 오를 때의 가치 (대미지 로그 증가분) */
+  levelWeights?: Map<number, number[]>;
 };
 
 export type VirtualTalisman = { skills: SkillLevel[]; slots: { kind: SlotKind; size: number }[]; strength: number };
@@ -137,10 +159,13 @@ function candidates(input: SearchInput, needs: Need[]) {
   const { ix } = input;
   const transcended = new Set(input.transcended);
   const excluded = new Set(input.excluded ?? []);
+  const only = input.onlyArmor ? new Set(input.onlyArmor) : null;
   const armor = new Map<ArmorPart, ArmorCandidate[]>();
   for (const part of ARMOR_PARTS) {
     const fixedId = input.fixed?.[part];
-    const pieces = ix.data.armor.filter((p) => p.part === part && (fixedId !== undefined ? p.id === fixedId : !excluded.has(p.id)));
+    const pieces = ix.data.armor.filter(
+      (p) => p.part === part && (fixedId !== undefined ? p.id === fixedId : !excluded.has(p.id) && (!only || only.has(p.id))),
+    );
     const list = pieces.map((piece): ArmorCandidate => {
       const t = transcended.has(piece.id) && !!piece.transcendSlots;
       return {
@@ -177,7 +202,14 @@ function candidates(input: SearchInput, needs: Need[]) {
   const useful = talismans.filter((t) => t.contrib.some((v) => v > 0) || t.armorSlots.length > 0 || t.weaponSlots.length > 0);
 
   const needSkills = new Set(needs.filter((n) => !n.bonus).map((n) => n.skillId));
-  const decorations = ix.data.decorations.filter((d) => d.skills.some((s) => needSkills.has(s.skillId)));
+  const relevantDecos = ix.data.decorations.filter((d) => d.skills.some((s) => needSkills.has(s.skillId)));
+  // 같은 종류(무기/방어구)에서 슬롯이 같거나 작고 원하는 스킬을 같거나 많이 주는 장식주가 있으면 뺀다
+  const decoContrib = new Map(relevantDecos.map((d) => [d.id, contribution(needs, d.skills)]));
+  const decoBetter = (a: Decoration, b: Decoration) =>
+    a.kind === b.kind && a.slot <= b.slot && decoContrib.get(a.id)!.every((v, i) => v >= decoContrib.get(b.id)![i]);
+  const decorations = relevantDecos.filter(
+    (d, i) => !relevantDecos.some((o, j) => j !== i && decoBetter(o, d) && (!decoBetter(d, o) || j < i)),
+  );
   return { armor, talismans: pruneDominated(useful), decorations };
 }
 
@@ -190,6 +222,14 @@ type Model = {
   decorations: Decoration[];
   weaponSlots: number[];
 };
+
+/** 대미지 로그 증가분 1 = 목표값 DAMAGE_SCALE (남는 슬롯 1칸 = 1000 보다 훨씬 크게: 0.01% 차이 > 슬롯 10칸) */
+const DAMAGE_SCALE = 1e8;
+
+/** "+ 2 a1 - 1 a2" → "- 2 a1 + 1 a2" */
+function negate(body: string): string {
+  return body.replace(/(^|\s)([+-])(?= )/g, (_m, sp: string, sign: string) => `${sp}${sign === "+" ? "-" : "+"}`);
+}
 
 function term(coef: number, name: string): string {
   if (coef === 0) return "";
@@ -221,6 +261,7 @@ function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}):
 
   const rows: string[] = [];
   const needBodies: string[] = [];
+  const haves: number[] = [];
   const allArmor = ARMOR_PARTS.flatMap((p) => armor.get(p)!);
   for (const part of ARMOR_PARTS) rows.push(`part_${part}: ${armor.get(part)!.map((c) => `+ 1 ${c.name}`).join(" ")} = 1`);
   if (talismans.length) rows.push(`tal: ${talismans.map((c) => `+ 1 ${c.name}`).join(" ")} ${opts.virtual ? "=" : "<="} 1`);
@@ -234,10 +275,12 @@ function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}):
     if (n.bonus) {
       have = weaponBonus.includes(n.skillId) ? 1 : 0;
       const rule = ix.bonus.get(n.skillId);
-      const th = rule?.thresholds.find((t) => t.level >= n.level)?.pieces ?? 99;
-      const rhs = th - have;
+      // 레벨 0 (추가 스킬 검색·대미지 목표에서 후보만 넣을 때)은 조건 없음
+      const th = n.level <= 0 ? 0 : (rule?.thresholds.find((t) => t.level >= n.level)?.pieces ?? 99);
+      const rhs = Math.max(0, th - have);
       const body = parts.filter(Boolean).join(" ");
       needBodies[i] = body;
+      haves[i] = have;
       rows.push(`need${i}: ${body || `0 ${allArmor[0].name}`} >= ${rhs}`);
       return;
     }
@@ -245,8 +288,28 @@ function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}):
     for (const d of decorations) parts.push(term(sum(d.skills.filter((s) => s.skillId === n.skillId).map((s) => s.level)), `d${d.id}`));
     const body = parts.filter(Boolean).join(" ");
     needBodies[i] = body;
+    haves[i] = have;
     rows.push(`need${i}: ${body || `0 ${allArmor[0].name}`} >= ${n.level - have}`);
   });
+
+  // 대미지 목표: y<i>_<l> = 조건 줄 i 의 스킬이 레벨 l 이상이면 1 (l 이 커질수록 앞 레벨도 1)
+  const levelVars: string[] = [];
+  const levelObj: string[] = [];
+  for (const [i, weights] of opts.levelWeights ?? []) {
+    const n = needs[i];
+    const negBody = negate(needBodies[i] ?? "");
+    weights.forEach((w, k) => {
+      const l = k + 1;
+      const y = `y${i}_${l}`;
+      levelVars.push(y);
+      levelObj.push(term(Math.round(w * DAMAGE_SCALE), y));
+      if (n.bonus) {
+        const th = ix.bonus.get(n.skillId)?.thresholds.find((t) => t.level >= l)?.pieces ?? 99;
+        rows.push(`lv${i}_${l}: ${th} ${y} ${negBody} <= ${haves[i]}`);
+      } else if (l > 1) rows.push(`lvo${i}_${l}: + 1 ${y} - 1 y${i}_${l - 1} <= 0`);
+    });
+    if (!n.bonus && weights.length) rows.push(`lv${i}: ${weights.map((_, k) => `+ 1 y${i}_${k + 1}`).join(" ")} ${negBody} <= ${haves[i]}`);
+  }
 
   // 슬롯 배치: u_<종류><슬롯크기k><장식주크기j> = 크기 k 슬롯에 넣은 크기 j 장식주 수 (j ≤ k)
   const usage: string[] = [];
@@ -278,11 +341,11 @@ function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}):
     const strength = c.kind === "virtual" ? c.strength : 0;
     obj.push(term(1000 * (sum(c.armorSlots) + sum(c.weaponSlots)) - 1_000_000 * strength, c.name));
   }
-  obj.push(...usageObj);
+  obj.push(...usageObj, ...levelObj);
   const objective =
     (objectiveNeed !== undefined ? needBodies[objectiveNeed] : obj.filter(Boolean).join(" ")) || `0 ${allArmor[0].name}`;
 
-  const binaries = [...allArmor.map((c) => c.name), ...talismans.map((c) => c.name)];
+  const binaries = [...allArmor.map((c) => c.name), ...talismans.map((c) => c.name), ...levelVars];
   const generals = [...decorations.map((d) => `d${d.id}`), ...usage];
   const lp = (cuts: string[]) =>
     [
@@ -367,31 +430,170 @@ export function checkHit(input: SearchInput, hit: SearchHit): string[] {
 // ---------------- 탐색 ----------------
 
 export function search(input: SearchInput, solve: Solver): SearchOutput {
+  if (input.damage) return searchDamage(input, solve);
   const started = Date.now();
   const needs = needsFor(input);
   const model = buildModel(input, needs);
   const stats: SearchStats = { armor: 0, talismans: 0, decorations: 0, solves: 0, ms: 0 };
   if (!model) return { status: "infeasible", hits: [], stats: { ...stats, ms: Date.now() - started } };
-  stats.armor = sum(ARMOR_PARTS.map((p) => model.armor.get(p)!.length));
-  stats.talismans = model.talismans.length;
-  stats.decorations = model.decorations.length;
-
-  const hits: SearchHit[] = [];
-  const cuts: string[] = [];
-  const limit = input.limit ?? 5;
-  while (hits.length < limit) {
-    const result = solve(model.lp(cuts));
-    stats.solves++;
-    if (result.status !== "Optimal") break;
-    const hit = toBuild(input, model, result.values);
-    hits.push(hit);
-    // 같은 방어구 조합은 다시 나오지 않게 (호석만 바꾼 결과는 의미가 적어서)
-    const chosen = ARMOR_PARTS.map((p) => model.armor.get(p)!.find((c) => (result.values[c.name] ?? 0) > 0.5)!.name);
-    cuts.push(`${chosen.map((n) => `+ 1 ${n}`).join(" ")} <= ${chosen.length - 1}`);
-  }
+  countModel(stats, model);
+  const hits = collect(input, model, input.limit ?? 5, solve, stats);
   stats.ms = Date.now() - started;
   hits.sort((a, b) => b.spareSlots - a.spareSlots || b.defense - a.defense);
   return hits.length ? { status: "ok", hits, stats } : { status: "infeasible", hits: [], stats };
+}
+
+function countModel(stats: SearchStats, model: Model) {
+  stats.armor = sum(ARMOR_PARTS.map((p) => model.armor.get(p)!.length));
+  stats.talismans = model.talismans.length;
+  stats.decorations = model.decorations.length;
+}
+
+const chosenArmor = (model: Model, values: Record<string, number>) =>
+  ARMOR_PARTS.map((p) => model.armor.get(p)!.find((c) => (values[c.name] ?? 0) > 0.5)!.name);
+
+/** 같은 방어구 조합이 다시 나오지 않게 하면서 limit 개까지 */
+function collect(input: SearchInput, model: Model, limit: number, solve: Solver, stats: SearchStats, gap?: number): SearchHit[] {
+  const hits: SearchHit[] = [];
+  const cuts: string[] = [];
+  while (hits.length < limit) {
+    const result = solve(model.lp(cuts), gap !== undefined ? { gap } : undefined);
+    stats.solves++;
+    if (result.status !== "Optimal") break;
+    hits.push(toBuild(input, model, result.values));
+    // 호석만 바꾼 결과는 의미가 적어서 방어구 조합 단위로 뺀다
+    const chosen = chosenArmor(model, result.values);
+    cuts.push(`${chosen.map((n) => `+ 1 ${n}`).join(" ")} <= ${chosen.length - 1}`);
+  }
+  return hits;
+}
+
+// ---------------- 대미지 목표 ----------------
+//
+// 대미지는 스킬 효과의 곱이라 선형이 아니다. 그래서 "기준 빌드"에서 스킬 하나만 레벨을 바꿨을 때의
+// 대미지 로그 증가분을 레벨 변수의 가치로 두고 풀고, 나온 빌드를 새 기준으로 다시 푸는 것을 반복한다.
+// 결과는 정확한 공식(damage.ts)으로 다시 계산해서 순위를 매긴다.
+
+function skillLevelsOf(input: SearchInput, build: Build): Map<string, number> {
+  const summary = summarize(build, input.ix);
+  return levelsByKey(input.ix, [
+    ...summary.skills.map((s) => ({ skillId: s.skillId, level: s.level })),
+    ...summary.bonuses.map((b) => ({ skillId: b.skillId, level: b.level })),
+  ]);
+}
+
+export function hitDamage(input: SearchInput, build: Build): number {
+  const d = input.damage!;
+  return damageOfSummary(input.ix, summarize(build, input.ix), d.weapon, d.settings).hit;
+}
+
+const maxLevelOf = (input: SearchInput, n: Need) =>
+  n.bonus ? Math.max(0, ...(input.ix.bonus.get(n.skillId)?.thresholds.map((t) => t.level) ?? [])) : (input.ix.skill.get(n.skillId)?.maxLevel ?? 0);
+
+/** 기준 레벨 ref 에서, 조건 줄마다 레벨 1, 2, … 로 올릴 때의 대미지 로그 증가분 */
+function levelWeights(input: SearchInput, needs: Need[], ref: Map<string, number>): Map<number, number[]> {
+  const di = damageIndex(input.ix);
+  const d = input.damage!;
+  const out = new Map<number, number[]>();
+  needs.forEach((n, i) => {
+    const key = di.keyOf.get(n.skillId);
+    if (!key || !di.damageSkills.includes(n.skillId)) return;
+    const at = (l: number) => {
+      const levels = new Map(ref);
+      levels.set(key, l);
+      return Math.log(Math.max(1e-9, damageFromLevels(di, d.weapon, levels, d.settings).hit));
+    };
+    const maxL = maxLevelOf(input, n);
+    const w: number[] = [];
+    for (let l = 1; l <= maxL; l++) w.push(at(l) - at(l - 1));
+    if (w.some((x) => Math.abs(x) > 1e-7)) out.set(i, w);
+  });
+  return out;
+}
+
+/** 대미지 목표의 조건 줄: 필수 스킬 + 지금 무기·설정에서 대미지를 바꾸는 스킬(레벨 0 이상) */
+function damageNeeds(input: SearchInput): { needs: Need[]; initial: Map<string, number> } {
+  const di = damageIndex(input.ix);
+  const base = needsFor(input);
+  const needs: Need[] = [...base];
+  const weapon = input.weaponId !== null ? input.ix.weapon.get(input.weaponId) : undefined;
+  const initial = new Map<string, number>();
+  for (const s of weapon?.skills ?? []) {
+    const key = di.keyOf.get(s.skillId);
+    if (key) initial.set(key, Math.max(initial.get(key) ?? 0, s.level));
+  }
+  for (const n of base) {
+    const key = di.keyOf.get(n.skillId);
+    if (key) initial.set(key, Math.max(initial.get(key) ?? 0, n.level));
+  }
+  // 효과가 있는지는 다른 대미지 스킬이 모두 최대일 때로 본다 (예: 회심률 0 무기라도 슈퍼회심은 의미 있음)
+  const rich = new Map(initial);
+  for (const id of di.damageSkills) {
+    const s = input.ix.skill.get(id)!;
+    const key = di.keyOf.get(id)!;
+    const max = s.kind === "set" || s.kind === "group" ? Math.max(0, ...(input.ix.bonus.get(id)?.thresholds.map((t) => t.level) ?? [])) : s.maxLevel;
+    rich.set(key, Math.max(rich.get(key) ?? 0, max));
+  }
+  for (const id of di.damageSkills) {
+    if (base.some((n) => n.skillId === id)) continue;
+    const s = input.ix.skill.get(id)!;
+    const n: Need = { skillId: id, level: 0, bonus: s.kind === "set" || s.kind === "group" };
+    if (levelWeights(input, [n], rich).size) needs.push(n);
+  }
+  return { needs, initial };
+}
+
+/** 대미지 목표에서 의미 있는 스킬 id (필수 스킬 포함) */
+export function damageRelevantSkills(input: SearchInput): number[] {
+  return damageNeeds(input).needs.map((n) => n.skillId);
+}
+
+function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
+  const started = Date.now();
+  const stats: SearchStats = { armor: 0, talismans: 0, decorations: 0, solves: 0, ms: 0 };
+  const { needs, initial } = damageNeeds(input);
+
+  let ref = input.damage!.start ? skillLevelsOf(input, input.damage!.start) : initial;
+  let best: SearchHit | null = null;
+  let bestWeights: Map<number, number[]> | null = null;
+  const seen = new Set<string>();
+  for (let iter = 0; iter < (input.damage!.iterations ?? 5); iter++) {
+    const weights = levelWeights(input, needs, ref);
+    const model = buildModel(input, needs, { levelWeights: weights });
+    if (!model) break;
+    countModel(stats, model);
+    const result = solve(model.lp([]), { gap: DAMAGE_GAP });
+    stats.solves++;
+    if (result.status !== "Optimal") break;
+    const hit = toBuild(input, model, result.values);
+    hit.damage = hitDamage(input, hit.build);
+    if (!best || hit.damage > best.damage! + 1e-9) {
+      best = hit;
+      bestWeights = weights;
+    }
+    const key = JSON.stringify(hit.build);
+    if (seen.has(key)) break;
+    seen.add(key);
+    ref = skillLevelsOf(input, hit.build);
+  }
+  if (!best) return { status: "infeasible", hits: [], stats: { ...stats, ms: Date.now() - started } };
+
+  // 마지막 가치로 여러 방어구 조합을 뽑아 정확한 대미지로 다시 줄 세움
+  const limit = input.limit ?? 5;
+  const hits: SearchHit[] = [best];
+  if (limit > 1) {
+    const model = buildModel(input, needs, { levelWeights: bestWeights! })!;
+    const armorKey = (h: SearchHit) => ARMOR_PARTS.map((p) => h.build.armor[p]?.pieceId).join();
+    for (const h of collect(input, model, limit, solve, stats, DAMAGE_GAP)) {
+      h.damage = hitDamage(input, h.build);
+      const same = hits.findIndex((x) => armorKey(x) === armorKey(h));
+      if (same < 0) hits.push(h);
+      else if (h.damage > hits[same].damage! + 1e-9) hits[same] = h;
+    }
+  }
+  hits.sort((a, b) => b.damage! - a.damage! || b.spareSlots - a.spareSlots || b.defense - a.defense);
+  stats.ms = Date.now() - started;
+  return { status: "ok", hits: hits.slice(0, limit), stats };
 }
 
 // ---------------- 추가 가능한 스킬 ----------------

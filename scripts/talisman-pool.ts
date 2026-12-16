@@ -13,7 +13,8 @@ import type { TalismanPool } from "../src/data/schema.ts";
 
 const COMMIT = "c9e4eb1702037efedcb08836e93f87f4ed008d17";
 const BASE = `https://raw.githubusercontent.com/dzxrly/MHWS-in-json/${COMMIT}/MHWS-in-json/natives/STM/GameDesign/Common/Equip/`;
-const FILES = ["RandomAmuletPtTable", "RandomAmuletLotSkillTable", "RandomAmuletAccSlot", "AmuletData"] as const;
+// SkillData: 스킬 레벨별 수치 (대미지 계산용, scripts/skill-params.ts)
+const FILES = ["RandomAmuletPtTable", "RandomAmuletLotSkillTable", "RandomAmuletAccSlot", "AmuletData", "SkillData"] as const;
 const DIR = join(import.meta.dirname, "..", "data", "raw", "amulet");
 
 export async function fetchTalismanPool(): Promise<void> {
@@ -22,13 +23,13 @@ export async function fetchTalismanPool(): Promise<void> {
     const res = await fetch(`${BASE}${f}.user.3.json`);
     if (!res.ok) throw new Error(`${f}: HTTP ${res.status}`);
     await writeFile(join(DIR, `${f}.json`), await res.text());
-    console.log(`  호석 생성표 ${f}`);
+    console.log(`  게임 데이터 표 ${f}`);
   }
 }
 
 type Row = Record<string, unknown>;
 
-async function rows(file: (typeof FILES)[number]): Promise<Row[]> {
+export async function rows(file: (typeof FILES)[number]): Promise<Row[]> {
   const raw = JSON.parse(await readFile(join(DIR, `${file}.json`), "utf8")) as Record<string, { _Values: Record<string, Row>[] }>[];
   const top = raw[0];
   const key = Object.keys(top)[0];
@@ -36,7 +37,7 @@ async function rows(file: (typeof FILES)[number]): Promise<Row[]> {
 }
 
 /** "[123] NAME" → { value: 123, name: "NAME" } */
-function enumField(v: unknown): { value: number; name: string } {
+export function enumField(v: unknown): { value: number; name: string } {
   const m = /^\[(-?\d+)\]\s*(\S+)$/.exec(String(v));
   if (!m) throw new Error(`열거형 값 형식이 다름: ${String(v)}`);
   return { value: Number(m[1]), name: m[2] };

@@ -15,8 +15,8 @@ const loader = ((highsModule as unknown as { default?: Loader }).default ?? high
 /** wasmUrl: 브라우저에서 highs.wasm 주소 (Node 에서는 생략) */
 export async function loadSolver(wasmUrl?: string): Promise<Solver> {
   const highs = await loader(wasmUrl ? { locateFile: () => wasmUrl } : undefined);
-  return (lp) => {
-    const r = highs.solve(lp, { output_flag: false, time_limit: 10 });
+  return (lp, opts) => {
+    const r = highs.solve(lp, { output_flag: false, time_limit: 10, ...(opts?.gap !== undefined ? { mip_rel_gap: opts.gap } : {}) });
     const values: Record<string, number> = {};
     for (const [name, col] of Object.entries(r.Columns ?? {})) values[name] = col.Primal;
     return { status: r.Status, values };

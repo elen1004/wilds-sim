@@ -39,7 +39,7 @@ footer { margin-top: 24px; }
 
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.summary { position: sticky; top: 12px; }
+.side { display: grid; gap: 16px; }
 
 .row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
 .row-label { font-weight: 700; color: var(--accent); padding-top: 7px; }
@@ -210,3 +210,15 @@ input:not([type="checkbox"]), textarea { background: var(--panel-2); border: 1px
 .judge li.better strong { color: var(--group); }
 .judge li.worse { color: var(--muted); }
 progress { width: 100%; }
+
+/* M4 대미지 */
+.damage-main { font-size: 1.05rem; margin: 2px 0 6px; }
+.damage-main strong { font-size: 1.5rem; }
+.damage-settings { margin-top: 8px; }
+.uptime { display: grid; grid-template-columns: minmax(0, 1fr) 110px 40px; gap: 8px; align-items: center; font-size: 0.85rem; margin: 2px 0; }
+.uptime .num, .num-row .muted { text-align: right; color: var(--muted); }
+.num-row { display: block; margin: 6px 0; }
+.num-row input[type="number"] { width: 64px; }
+.assumptions { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.objective { display: flex; gap: 12px; margin: 6px 0; }
+.dmg { color: var(--accent); font-weight: 600; }

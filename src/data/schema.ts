@@ -18,7 +18,15 @@ export type Skill = {
   kind: SkillKind;
   maxLevel: number;
   ranks: SkillRank[];
+  /** 게임 데이터의 레벨별 수치 (대미지 계산용). 없으면 수치를 모름 */
+  params?: SkillParams;
 };
+
+/**
+ * 게임 데이터 SkillData 의 스킬 수치. key = 게임 안 스킬 이름표 (예: HunterSkill_000 = 공격),
+ * values[레벨-1] = 수치 4개 (뜻은 스킬마다 다름, src/core/damage.ts 참고)
+ */
+export type SkillParams = { key: string; values: number[][] };
 
 /** 장비에 붙은 스킬 한 줄 */
 export type SkillLevel = { skillId: number; level: number };
