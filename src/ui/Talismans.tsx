@@ -16,7 +16,7 @@ import { TalismanQuickAdd } from "./Inventory.tsx";
 import { slotMark, talismanLabel } from "./labels.ts";
 import type { ResKey } from "../core/resist.ts";
 import type { SearchSettings } from "./Search.tsx";
-import { SETTINGS_KEY, defaultSettings, elementsLabel } from "./Search.tsx";
+import { RequirementList, SETTINGS_KEY, defaultSettings, elementsLabel } from "./Search.tsx";
 import { getSearchClient } from "./searchClient.ts";
 import { readDamageSettings, resolveWeapon } from "./Damage.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
@@ -49,8 +49,8 @@ function readStored<T>(key: string, fallback: T): T {
 }
 
 /** 탐색 탭의 지금 조건 + 빌더의 무기 */
-function currentTarget(): Target {
-  const s: SearchSettings = { ...defaultSettings(), ...readStored<Partial<SearchSettings>>(SETTINGS_KEY, {}) };
+function currentTarget(stored: Partial<SearchSettings>): Target {
+  const s: SearchSettings = { ...defaultSettings(), ...stored };
   const b = readStored<Partial<Build>>(BUILD_KEY, {});
   return {
     id: CURRENT,
@@ -127,21 +127,28 @@ type Props = { ix: GameIndex; profile: Profile; update: (fn: (p: Profile) => Pro
 
 export function Talismans({ ix, profile, update, goSearch }: Props) {
   const [saved, setSaved] = usePersistentState<Target[]>(TARGETS_KEY, () => []);
-  const [current] = useState(currentTarget);
+  // 탐색 탭과 같은 저장값. 여기서 스킬을 고치면 탐색 탭 조건도 함께 바뀐다
+  const [stored, setStored] = usePersistentState<Partial<SearchSettings>>(SETTINGS_KEY, () => ({}));
+  const current = useMemo(() => currentTarget(stored), [stored]);
   const targets = [current, ...saved];
   const [selectedId, setSelectedId] = useState(CURRENT);
   const target = targets.find((t) => t.id === selectedId) ?? current;
+  const setRequired = (required: Requirement[]) =>
+    target.id === CURRENT
+      ? setStored((s) => ({ ...s, required }))
+      : setSaved((xs) => xs.map((x) => (x.id === target.id ? { ...x, required } : x)));
 
   return (
     <div className="talisman-view">
       <section className="panel" aria-label="목표 빌드">
         <h2>목표 빌드</h2>
         <p className="muted small">
-          무기와 원하는 스킬을 목표로 두고 호석을 비교해요. 방어구는 자유롭게 골라요. 목표는{" "}
+          무기와 원하는 스킬을 목표로 두고 호석을 비교해요. 방어구는 자유롭게 골라요. 아래에서 목표를 고르고 원하는 스킬을 넣으세요.
+          무기·대미지·내성 조건은{" "}
           <button type="button" className="link" onClick={goSearch}>
             탐색 탭
           </button>
-          에서 조건을 정한 뒤 여기서 저장하세요.
+          에서 정해요.
         </p>
         <ul className="targets">
           {targets.map((t) => (
@@ -158,6 +165,13 @@ export function Talismans({ ix, profile, update, goSearch }: Props) {
             </li>
           ))}
         </ul>
+        <div className="target-skills">
+          <h3>
+            「{target.name}」의 원하는 스킬
+            {target.id === CURRENT && <span className="muted small"> (탐색 탭 조건과 같이 바뀌어요)</span>}
+          </h3>
+          <RequirementList ix={ix} required={target.required} onChange={setRequired} />
+        </div>
         <SaveTarget
           disabled={!usableTarget(current)}
           onSave={(name) => {
@@ -168,8 +182,8 @@ export function Talismans({ ix, profile, update, goSearch }: Props) {
         />
       </section>
 
-      <RankPanel key={`rank-${target.id}`} ix={ix} profile={profile} target={target} />
-      <NeededPanel key={`needed-${target.id}`} ix={ix} profile={profile} target={target} />
+      <RankPanel key={`rank-${target.id}-${JSON.stringify(target.required)}`} ix={ix} profile={profile} target={target} />
+      <NeededPanel key={`needed-${target.id}-${JSON.stringify(target.required)}`} ix={ix} profile={profile} target={target} />
       <JudgePanel ix={ix} profile={profile} targets={targets} update={update} />
       <CleanupPanel ix={ix} profile={profile} />
     </div>
@@ -218,8 +232,8 @@ function useJob<T>() {
   return { ...state, run };
 }
 
-function NoSkills() {
-  return <p className="note">목표에 원하는 스킬이 없어요.</p>;
+function NoSkills({ name }: { name: string }) {
+  return <p className="note">「{name}」에 원하는 스킬이 없어요. 위 목표 빌드에서 스킬을 넣으면 누를 수 있어요.</p>;
 }
 
 // ---------------- 내 호석 순위 ----------------
@@ -262,7 +276,7 @@ function RankPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile; t
             ? `호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때의 ${elementsLabel(target.resist!.elements)} 내성${target.resist!.elements.length > 1 ? " 합" : ""}, 그다음 남는 슬롯으로 줄을 세워요.`
             : "호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때, 목표를 맞추는지와 남는 슬롯으로 줄을 세워요."}
       </p>
-      {!usableTarget(target) && <NoSkills />}
+      {!usableTarget(target) && <NoSkills name={target.name} />}
       {job.progress && <progress max={job.progress[1]} value={job.progress[0]} />}
       {job.error && <p className="problems">{job.error}</p>}
       {r && (
@@ -318,7 +332,7 @@ function NeededPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile;
         </button>
       </div>
       <p className="muted small">이 목표를 완성하려면 호석에 무엇이 붙어야 하는지, 얻기 쉬운 것부터 보여줘요. 감정 호석 생성표로 실제로 나올 수 있는 조합만 찾아요.</p>
-      {!target.required.length && <NoSkills />}
+      {!target.required.length && <NoSkills name={target.name} />}
       {job.error && <p className="problems">{job.error}</p>}
       {r?.noTalismanNeeded && <p className="note">호석 없이도 이 목표를 맞출 수 있어요.</p>}
       {r && !r.noTalismanNeeded && (
@@ -364,7 +378,7 @@ function JudgePanel({ ix, profile, targets, update }: { ix: GameIndex; profile: 
       <h2>새 호석 판정</h2>
       <p className="muted small">방금 감정한 호석을 넣으면, 목표 빌드마다 지금 가진 호석의 최선보다 나은지 알려줘요.</p>
       {usable.length === 0 ? (
-        <NoSkills />
+        <p className="note">원하는 스킬이 있는 목표가 없어요. 위 목표 빌드에서 스킬을 넣으세요.</p>
       ) : (
         <TalismanQuickAdd
           ix={ix}

@@ -521,7 +521,7 @@ function levelOptions(ix: GameIndex, skillId: number): { level: number; label: s
 
 const KIND_LABEL = { weapon: "무기 스킬", armor: "방어구 스킬", set: "시리즈", group: "그룹" } as const;
 
-function RequirementList({ ix, required, onChange }: { ix: GameIndex; required: Requirement[]; onChange: (r: Requirement[]) => void }) {
+export function RequirementList({ ix, required, onChange }: { ix: GameIndex; required: Requirement[]; onChange: (r: Requirement[]) => void }) {
   const items = useMemo((): PickerItem<number>[] => {
     const usable = new Set<number>();
     for (const p of ix.data.armor) [...p.skills.map((s) => s.skillId), ...p.bonusSkills].forEach((id) => usable.add(id));
