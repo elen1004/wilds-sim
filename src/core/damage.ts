@@ -147,6 +147,12 @@ const EFFECTS: Record<string, Effect> = {
   HunterSkill_205: { condition: "guts", apply: (m, v, u) => { m.attackMul *= 1 + (v[0] / 100 - 1) * u; } }, // 주인의 혼 [공격%, 방어%, ...]
   HunterSkill_171: { condition: "ailment", apply: (m, v, u) => { m.attackAdd += v[0] * u; } }, // 주인의 분노 [공격]
   HunterSkill_179: { condition: "bind", apply: (m, v, u) => { m.attackAdd += v[1] * u; } }, // 동봉룡의 반역 [시간, 공격]
+  // 거극룡의 묵시록 (선전호응Ⅰ·Ⅱ) [배율%, 더하기(실제값)]: 몬스터 분노 중 속성치 상승, 속성 종류 상관없음.
+  // Ⅰ = 1.2배 + 20, Ⅱ = 1.3배 + 40 (표시값) — 사용자가 게임에서 확인한 값과 데이터가 같음
+  HunterSkill_239: {
+    condition: "enraged",
+    apply: (m, v, u, c) => { if (c.element) { m.elementMul *= 1 + (v[0] / 100 - 1) * u; m.elementAdd += v[1] * u; } },
+  },
 };
 for (const [key, element] of Object.entries(ELEMENT_ATTACK)) {
   // 속성 공격 강화: [배율%, 더하기(실제값)] — 무기 속성이 같을 때만
@@ -156,7 +162,7 @@ for (const [key, element] of Object.entries(ELEMENT_ATTACK)) {
 /** 대미지에 영향이 있지만 수치를 확실히 몰라 계산에 넣지 않은 스킬 */
 const NOT_COUNTED = new Set([
   "연격", "회심격【속성】", "전화위복", "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
-  "화룡의 힘", "해룡의 와뢰", "염옥소의 반역", "오메가 공명", "거극룡의 묵시록", "암흑기사의 증표", "모피의 고양", "천인룡의 투지",
+  "화룡의 힘", "해룡의 와뢰", "염옥소의 반역", "오메가 공명", "암흑기사의 증표", "모피의 고양", "천인룡의 투지",
   "화무의 기도", "용화의 기도", "몽화의 기도", "축요의 기도", "눈사자의 투지", "권의 극에 달한 자",
 ]);
 
