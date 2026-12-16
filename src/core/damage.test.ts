@@ -73,6 +73,22 @@ describe("대미지 공식", () => {
     expect(topSharpness({ ...plain, sharpness: null }, 0)).toBe("white"); // R8 아티아
   });
 
+  it("선전호응Ⅰ·Ⅱ: 분노 중 속성 1.2배 + 20 / 1.3배 + 40 (표시값)", () => {
+    const fire: WeaponStats = { ...plain, kind: "dual-blades", element: { type: "fire", value: 30 } };
+    const all = { ...exact, uptime: { enraged: 1 } };
+    const r1 = damageFromLevels(di, fire, levels({ "거극룡의 묵시록": 1 }), all);
+    expect(r1.element).toBeCloseTo(30 * 1.2 + 2, 6);
+    expect(r1.conditions).toEqual(["enraged"]);
+    const r2 = damageFromLevels(di, fire, levels({ "거극룡의 묵시록": 2 }), all);
+    expect(r2.element).toBeCloseTo(30 * 1.3 + 4, 6);
+    expect(r2.notCounted).toEqual([]);
+    // 가동률 50%: 배율과 더하기를 절반만
+    const half = damageFromLevels(di, fire, levels({ "거극룡의 묵시록": 2 }), { ...exact, uptime: { enraged: 0.5 } });
+    expect(half.element).toBeCloseTo(30 * 1.15 + 2, 6);
+    // 무속성 무기는 영향 없음
+    expect(damageFromLevels(di, plain, levels({ "거극룡의 묵시록": 2 }), all).element).toBe(0);
+  });
+
   it("아티아 속성은 표시값 / 10, 상태 이상은 속성 대미지 아님", () => {
     const w = ix.weapon.get(wid("아티아 쌍검 (R8)"))!;
     expect(weaponStats(w, { attack: 190, affinity: 5, element: { type: "fire", value: 300 } }).element).toEqual({ type: "fire", value: 30 });
