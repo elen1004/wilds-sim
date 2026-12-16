@@ -4,7 +4,7 @@
 import type { OwnedTalisman } from "../data/talismans.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import type { SearchInput, Solver } from "./search.ts";
-import { damageRelevantSkills, search } from "./search.ts";
+import { damageRelevantSkills, resistRelevantSkills, search } from "./search.ts";
 import { slotsCover } from "./talismanPool.ts";
 
 // ---------------- 정리 ----------------
@@ -46,15 +46,23 @@ export function dominatedTalismans(list: OwnedTalisman[]): Dominated[] {
 
 // ---------------- 목표 빌드별 순위 ----------------
 
-/** damage: 대미지 목표일 때 1타 기대 대미지 */
-export type Outcome = { ok: boolean; spareSlots: number; defense: number; damage?: number };
+/** damage: 대미지 목표일 때 1타 기대 대미지, resist: 내성 조건이 있을 때 고른 속성 내성 합 */
+export type Outcome = { ok: boolean; spareSlots: number; defense: number; damage?: number; resist?: number };
 
 const FAILED: Outcome = { ok: false, spareSlots: 0, defense: 0 };
 
 const outcomeOf = (input: SearchInput, solve: Solver): Outcome => {
   const out = search({ ...input, limit: 1 }, solve);
   const hit = out.hits[0];
-  return hit ? { ok: true, spareSlots: hit.spareSlots, defense: hit.defense, ...(hit.damage !== undefined ? { damage: hit.damage } : {}) } : FAILED;
+  return hit
+    ? {
+        ok: true,
+        spareSlots: hit.spareSlots,
+        defense: hit.defense,
+        ...(hit.damage !== undefined ? { damage: hit.damage } : {}),
+        ...(hit.resist !== undefined ? { resist: hit.resist } : {}),
+      }
+    : FAILED;
 };
 
 /** a 가 b 보다 나으면 양수. 대미지는 0.01% 안쪽 차이는 같다고 본다 */
@@ -68,6 +76,7 @@ export function compareOutcome(a: Outcome, b: Outcome): number {
     // 대미지를 계산하지 못한(생략한) 쪽을 뒤로
     return a.damage !== undefined ? 1 : -1;
   }
+  if (a.damage === undefined && a.resist !== undefined && b.resist !== undefined && a.resist !== b.resist) return a.resist - b.resist;
   return a.spareSlots - b.spareSlots || a.defense - b.defense;
 }
 
@@ -92,7 +101,7 @@ export type Ranking = {
 /** 목표 빌드에서 보유 호석 하나하나를 꽂았을 때의 결과로 순위. onProgress(끝낸 수, 전체) */
 export function rankTalismans(input: SearchInput, solve: Solver, onProgress?: (done: number, total: number) => void): Ranking {
   if (input.damage) return rankByDamage(input, solve, onProgress);
-  const relevant = new Set(input.required.map((r) => r.skillId));
+  const relevant = new Set([...input.required.map((r) => r.skillId), ...resistRelevantSkills(input)]);
   const keyOf = (t: OwnedTalisman) =>
     JSON.stringify([
       t.skills.filter((s) => relevant.has(s.skillId)).map((s) => [s.skillId, s.level]).sort((a, b) => a[0] - b[0]),

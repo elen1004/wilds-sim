@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Build, GameIndex } from "../core/build.ts";
 import { PART_LABEL, emptyBuild, summarize } from "../core/build.ts";
 import type { Profile } from "../core/profile.ts";
-import type { ExtraSkill, Requirement, SearchHit, SearchOutput } from "../core/search.ts";
+import type { ExtraSkill, Requirement, SearchHit, SearchOutput, TradeoffPoint } from "../core/search.ts";
+import type { ResKey } from "../core/resist.ts";
+import { RES_KEYS, RES_KO, resistOfSummary } from "../core/resist.ts";
 import type { ArmorPart } from "../data/schema.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import { damageOfSummary } from "../core/damage.ts";
@@ -21,12 +23,26 @@ export type SearchSettings = {
   /** 빌더에서 고른 방어구 부위를 그대로 쓰기 */
   fixParts: ArmorPart[];
   excluded: number[];
-  /** 남는 슬롯이 많은 것 / 기대 대미지가 큰 것 (M4) */
-  objective: "slots" | "damage";
+  /** 남는 슬롯이 많은 것 / 기대 대미지가 큰 것 (M4) / 속성 내성이 큰 것 */
+  objective: "slots" | "damage" | "resist";
+  /** 내성을 볼 속성 (여러 개면 합) */
+  resistElements: ResKey[];
+  /** 대미지 목표에서 내성 합 하한 (null = 조건 없음) */
+  resistMin: number | null;
 };
 
 export const SETTINGS_KEY = "wildssim.search.v1";
-export const defaultSettings = (): SearchSettings => ({ required: [], includeCrafted: true, fixParts: [], excluded: [], objective: "slots" });
+export const defaultSettings = (): SearchSettings => ({
+  required: [],
+  includeCrafted: true,
+  fixParts: [],
+  excluded: [],
+  objective: "slots",
+  resistElements: ["fire"],
+  resistMin: null,
+});
+
+export const elementsLabel = (elements: ResKey[]) => elements.map((k) => RES_KO[k]).join("+");
 
 type Props = { ix: GameIndex; profile: Profile; goBuilder: () => void };
 
@@ -39,31 +55,38 @@ export function Search({ ix, profile, goBuilder }: Props) {
   const [damageSettings, setDamageSettings] = useDamageSettings();
   const weaponForDamage = useMemo(() => resolveWeapon(ix, effective.weaponId, effective.artianUid, profile), [ix, effective, profile]);
   const damageMode = settings.objective === "damage";
+  const resistMode = settings.objective === "resist";
   const damageReady = damageMode && "stats" in weaponForDamage;
+  const elements = settings.resistElements;
 
   const [result, setResult] = useState<SearchOutput | null>(null);
-  const [busy, setBusy] = useState<"search" | "extra" | null>(null);
+  const [busy, setBusy] = useState<"search" | "extra" | "tradeoff" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [extra, setExtra] = useState<{ done: number; total: number; found: ExtraSkill[] } | null>(null);
+  const [tradeoff, setTradeoff] = useState<{ done: number; total: number; points: TradeoffPoint[] } | null>(null);
   const ticket = useRef(0);
 
   const update = (fn: (s: SearchSettings) => SearchSettings) => setSettings((s) => fn({ ...defaultSettings(), ...s }));
 
   // 조건이 바뀌면 이전 결과는 맞지 않으니 지운다
-  const inputKey = JSON.stringify([
-    settings,
+  // 내성↔대미지 표는 하한과 관계없이 계산하니, 하한만 바뀌면 남겨 둔다
+  const { resistMin: _min, ...withoutMin } = settings;
+  const baseKey = JSON.stringify([
+    withoutMin,
     effective.weaponId,
     effective.weaponBonus,
     profile.talismans.length,
     profile.transcended,
     damageMode ? [damageSettings, weaponForDamage] : null,
   ]);
+  const inputKey = JSON.stringify([baseKey, settings.resistMin]);
   useEffect(() => {
     ticket.current++;
     setResult(null);
     setExtra(null);
     setBusy(null);
   }, [inputKey]);
+  useEffect(() => setTradeoff(null), [baseKey]);
 
   const fixed: Partial<Record<ArmorPart, number>> = {};
   for (const part of settings.fixParts) {
@@ -82,17 +105,29 @@ export function Search({ ix, profile, goBuilder }: Props) {
     includeCrafted: settings.includeCrafted,
     limit: damageMode ? 5 : 8,
     ...(damageMode && "stats" in weaponForDamage ? { damage: { weapon: weaponForDamage.stats, settings: damageSettings } } : {}),
+    ...((resistMode || damageMode) && elements.length
+      ? { resist: { elements, ...(damageMode && settings.resistMin !== null ? { min: settings.resistMin } : {}) } }
+      : {}),
   });
-  const canSearch = damageMode ? damageReady : settings.required.length > 0;
+  const canSearch = damageMode ? damageReady : resistMode ? elements.length > 0 : settings.required.length > 0;
 
-  const run = async (kind: "search" | "extra") => {
+  const run = async (kind: "search" | "extra" | "tradeoff") => {
     const my = ++ticket.current;
     setBusy(kind);
     setError(null);
     if (kind === "extra") setExtra({ done: 0, total: 0, found: [] });
     try {
       const c = getSearchClient(ix.data);
-      if (kind === "search") {
+      if (kind === "tradeoff") {
+        setTradeoff({ done: 0, total: 1, points: [] });
+        const input = requestInput();
+        const points = await c.run("tradeoff", { ...input, resist: { elements } }, {
+          onProgress: (done, total, partial) => {
+            if (my === ticket.current) setTradeoff({ done, total, points: (partial as TradeoffPoint[]) ?? [] });
+          },
+        });
+        if (my === ticket.current) setTradeoff({ done: 1, total: 1, points });
+      } else if (kind === "search") {
         const out = await c.search(requestInput());
         if (my === ticket.current) setResult(out);
       } else {
@@ -150,7 +185,20 @@ export function Search({ ix, profile, goBuilder }: Props) {
             <input type="radio" name="objective" checked={damageMode} onChange={() => update((s) => ({ ...s, objective: "damage" }))} />
             기대 대미지 최대
           </label>
+          <label className="check">
+            <input type="radio" name="objective" checked={resistMode} onChange={() => update((s) => ({ ...s, objective: "resist" }))} />
+            속성 내성 최대
+          </label>
         </div>
+        {resistMode && (
+          <>
+            <ElementPicker value={elements} onChange={(resistElements) => update((s) => ({ ...s, resistElements }))} />
+            <p className="muted small">
+              원하는 스킬은 지키면서 고른 속성의 내성 합(방어구 + 내성 스킬 + 방어 스킬)이 가장 큰 조합을 찾아요. 같으면 남는 슬롯이 많은 것부터.
+              대미지 스킬도 유지하고 싶으면 원하는 스킬에 넣거나, "기대 대미지 최대"에서 내성 하한을 거세요.
+            </p>
+          </>
+        )}
         {damageMode && (
           <>
             <p className="muted small">
@@ -168,6 +216,24 @@ export function Search({ ix, profile, goBuilder }: Props) {
               active={bestConditions}
               kind={"stats" in weaponForDamage ? weaponForDamage.stats.kind : null}
             />
+            <div className="resist-limit">
+              <h3>속성 내성</h3>
+              <ElementPicker value={elements} onChange={(resistElements) => update((s) => ({ ...s, resistElements }))} />
+              <label className="small num-row">
+                <span>{elementsLabel(elements) || "속성"} 내성 합</span>
+                <input
+                  type="number"
+                  value={settings.resistMin ?? ""}
+                  placeholder="조건 없음"
+                  onChange={(e) => update((s) => ({ ...s, resistMin: e.target.value === "" ? null : Math.round(Number(e.target.value)) }))}
+                />
+                <span>이상</span>
+              </label>
+              <button type="button" disabled={!damageReady || !elements.length || busy !== null} onClick={() => run("tradeoff")}>
+                {busy === "tradeoff" ? "계산 중…" : "내성 ↔ 대미지 비교"}
+              </button>
+              <p className="muted small">내성을 얼마나 올리면 대미지가 얼마나 줄어드는지 몇 단계로 보여줘요. 5~10초 걸려요.</p>
+            </div>
           </>
         )}
 
@@ -254,8 +320,21 @@ export function Search({ ix, profile, goBuilder }: Props) {
         <h2>결과</h2>
         {!result && !busy && (
           <p className="note">
-            {damageMode ? '"장비 찾기"를 누르면 기대 대미지가 큰 조합부터 보여줘요.' : '스킬을 고르고 "장비 찾기"를 누르세요. 남는 슬롯이 많은 조합부터 보여줘요.'}
+            {damageMode
+              ? '"장비 찾기"를 누르면 기대 대미지가 큰 조합부터 보여줘요.'
+              : resistMode
+                ? '속성을 고르고 "장비 찾기"를 누르세요. 내성이 큰 조합부터 보여줘요.'
+                : '스킬을 고르고 "장비 찾기"를 누르세요. 남는 슬롯이 많은 조합부터 보여줘요.'}
           </p>
+        )}
+        {tradeoff && (
+          <TradeoffTable
+            elements={elements}
+            data={tradeoff}
+            busy={busy === "tradeoff"}
+            onUse={sendToBuilder}
+            onSetMin={(resistMin) => update((s) => ({ ...s, resistMin }))}
+          />
         )}
         {busy === "search" && <p className="note">찾는 중…</p>}
         {result?.status === "infeasible" && (
@@ -273,6 +352,7 @@ export function Search({ ix, profile, goBuilder }: Props) {
                 hit={hit}
                 required={settings.required}
                 bestDamage={bestDamage}
+                elements={elements}
                 onUse={() => sendToBuilder(hit)}
                 onExclude={(id) => update((s) => ({ ...s, excluded: [...s.excluded, id] }))}
               />
@@ -408,9 +488,10 @@ function ExtraList({ ix, extra, busy, onAdd }: { ix: GameIndex; extra: { done: n
 // ---------------- 결과 ----------------
 
 function HitCard({
-  ix, hit, required, bestDamage, onUse, onExclude,
-}: { ix: GameIndex; hit: SearchHit; required: Requirement[]; bestDamage?: number; onUse: () => void; onExclude: (pieceId: number) => void }) {
+  ix, hit, required, bestDamage, elements, onUse, onExclude,
+}: { ix: GameIndex; hit: SearchHit; required: Requirement[]; bestDamage?: number; elements: ResKey[]; onUse: () => void; onExclude: (pieceId: number) => void }) {
   const summary = useMemo(() => summarize(hit.build, ix), [hit, ix]);
+  const res = useMemo(() => resistOfSummary(ix, summary).total, [ix, summary]);
   const want = new Set(required.map((r) => r.skillId));
   const decoCounts = new Map<number, number>();
   for (const s of summary.slots) if (s.decorationId !== null) decoCounts.set(s.decorationId, (decoCounts.get(s.decorationId) ?? 0) + 1);
@@ -425,6 +506,13 @@ function HitCard({
             <>
               기대 대미지 <strong className="dmg">{hit.damage.toFixed(1)}</strong>
               {bestDamage && hit.damage < bestDamage && <span className="muted small"> ({(((hit.damage - bestDamage) / bestDamage) * 100).toFixed(1)}%)</span>}
+              {" · "}
+            </>
+          )}
+          {hit.resist !== undefined && (
+            <>
+              {elements.length > 1 ? `${elementsLabel(elements)} 내성 합` : `${elementsLabel(elements)} 내성`} <strong className="res">{hit.resist}</strong>
+              {elements.length > 1 && <span className="muted small"> ({elements.map((k) => `${RES_KO[k]} ${res[k]}`).join(" · ")})</span>}
               {" · "}
             </>
           )}
@@ -476,5 +564,84 @@ function HitCard({
         </p>
       )}
     </article>
+  );
+}
+
+// ---------------- 속성 내성 ----------------
+
+function ElementPicker({ value, onChange }: { value: ResKey[]; onChange: (v: ResKey[]) => void }) {
+  return (
+    <div className="elements small" role="group" aria-label="내성 속성">
+      {RES_KEYS.map((k) => (
+        <label key={k} className="check">
+          <input
+            type="checkbox"
+            checked={value.includes(k)}
+            onChange={(e) => onChange(e.target.checked ? RES_KEYS.filter((x) => x === k || value.includes(x)) : value.filter((x) => x !== k))}
+          />
+          {RES_KO[k]}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function TradeoffTable({
+  elements, data, busy, onUse, onSetMin,
+}: {
+  elements: ResKey[];
+  data: { done: number; total: number; points: TradeoffPoint[] };
+  busy: boolean;
+  onUse: (hit: SearchHit) => void;
+  onSetMin: (min: number) => void;
+}) {
+  const top = data.points[0]?.hit.damage;
+  return (
+    <div className="tradeoff">
+      <h3>{elementsLabel(elements)} 내성 ↔ 대미지</h3>
+      {busy && <progress max={data.total || 1} value={data.done} />}
+      {!busy && data.points.length === 0 && <p className="note">이 조건을 맞추는 빌드가 없어요.</p>}
+      {data.points.length > 0 && (
+        <table className="small">
+          <thead>
+            <tr>
+              <th>{elements.length > 1 ? "내성 합" : `${elementsLabel(elements)} 내성`}</th>
+              <th>기대 대미지</th>
+              <th>변화</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.points.map((p, i) => {
+              const d = p.hit.damage!;
+              const pct = top ? ((d - top) / top) * 100 : 0;
+              return (
+                <tr key={i}>
+                  <td>
+                    <strong>{p.hit.resist}</strong>
+                    {i === 0 && <span className="muted"> (대미지 최대)</span>}
+                  </td>
+                  <td>{d.toFixed(1)}</td>
+                  <td className={pct < -0.05 ? "warn" : "muted"}>{pct < -0.05 ? `${pct.toFixed(1)}%` : "같음"}</td>
+                  <td>
+                    <button type="button" className="link" title="이 내성을 하한으로 걸고 장비 찾기 조건에 넣기" onClick={() => onSetMin(p.hit.resist!)}>
+                      하한으로
+                    </button>{" "}
+                    <button type="button" className="link" onClick={() => onUse(p.hit)}>
+                      빌더로
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {!busy && data.points.length > 1 && (
+        <p className="muted small">
+          맨 아래 줄이 이 장비로 낼 수 있는 최대 내성이에요. 대미지가 "같음"인 줄은 손해 없이 올릴 수 있는 내성이에요. 대미지는 원하는 스킬과 대미지 가정을 지킨 값이에요.
+        </p>
+      )}
+    </div>
   );
 }

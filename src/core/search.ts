@@ -22,6 +22,8 @@ import type { Build, DecoList, GameIndex, WeaponBonus } from "./build.ts";
 import { armorSlots, summarize } from "./build.ts";
 import type { DamageSettings, WeaponStats } from "./damage.ts";
 import { damageFromLevels, damageIndex, damageOfSummary, levelsByKey } from "./damage.ts";
+import type { ResKey } from "./resist.ts";
+import { resistOfSummary, resistScore, resistSkills } from "./resist.ts";
 import type { PoolIndex } from "./talismanPool.ts";
 import { rarityForRequirement, slotsCover } from "./talismanPool.ts";
 
@@ -56,6 +58,11 @@ export type SearchInput = {
     /** 첫 기준 빌드 (없으면 필수 스킬만) — 비슷한 문제를 여러 번 풀 때 빨리 수렴하게 */
     start?: Build;
   };
+  /**
+   * 속성 내성. damage 가 없으면 고른 속성들의 내성 합을 최대화하고,
+   * damage 와 함께면 "내성 합 min 이상" 조건만 걸고 대미지를 최대화한다.
+   */
+  resist?: { elements: ResKey[]; min?: number };
 };
 
 export type SearchHit = {
@@ -65,6 +72,8 @@ export type SearchHit = {
   defense: number;
   /** 대미지 목표일 때 1타 기대 대미지 */
   damage?: number;
+  /** 내성 조건이 있을 때 고른 속성들의 내성 합 (방어구 + 스킬) */
+  resist?: number;
 };
 
 export type SearchOutput =
@@ -89,6 +98,8 @@ type Candidate = {
   armorSlots: number[];
   weaponSlots: number[];
   defense: number;
+  /** 고른 속성들의 방어구 기본 내성 합 (내성 목표일 때만) */
+  resist?: number;
 };
 
 type Need = { skillId: number; level: number; bonus: boolean };
@@ -104,6 +115,7 @@ function slotsDominate(a: number[], b: number[]): boolean {
 /** a 가 b 보다 모든 면에서 같거나 낫다 */
 function dominates(a: Candidate, b: Candidate): boolean {
   for (let i = 0; i < a.contrib.length; i++) if (a.contrib[i] < b.contrib[i]) return false;
+  if ((a.resist ?? 0) < (b.resist ?? 0)) return false;
   return a.defense >= b.defense && slotsDominate(a.armorSlots, b.armorSlots) && slotsDominate(a.weaponSlots, b.weaponSlots);
 }
 
@@ -136,6 +148,8 @@ type ModelOptions = {
   virtual?: VirtualTalisman[];
   /** 대미지 목표: needs 순번 → 레벨 1, 2, … 에 오를 때의 가치 (대미지 로그 증가분) */
   levelWeights?: Map<number, number[]>;
+  /** 내성: needs 순번 → 레벨 1, 2, … 에 오를 때 늘어나는 내성 합. objective 면 최대화, min 이면 하한 */
+  resist?: { gains: Map<number, number[]>; objective: boolean; min?: number };
 };
 
 export type VirtualTalisman = { skills: SkillLevel[]; slots: { kind: SlotKind; size: number }[]; strength: number };
@@ -159,6 +173,7 @@ function candidates(input: SearchInput, needs: Need[]) {
   const { ix } = input;
   const transcended = new Set(input.transcended);
   const excluded = new Set(input.excluded ?? []);
+  const elements = input.resist?.elements ?? [];
   const only = input.onlyArmor ? new Set(input.onlyArmor) : null;
   const armor = new Map<ArmorPart, ArmorCandidate[]>();
   for (const part of ARMOR_PARTS) {
@@ -176,6 +191,7 @@ function candidates(input: SearchInput, needs: Need[]) {
         armorSlots: [...armorSlots(piece, t)].sort((a, b) => b - a),
         weaponSlots: [],
         defense: piece.defense.max,
+        ...(elements.length ? { resist: resistScore(piece.resistances, elements) } : {}),
       };
     });
     armor.set(part, pruneDominated(list));
@@ -225,6 +241,8 @@ type Model = {
 
 /** 대미지 로그 증가분 1 = 목표값 DAMAGE_SCALE (남는 슬롯 1칸 = 1000 보다 훨씬 크게: 0.01% 차이 > 슬롯 10칸) */
 const DAMAGE_SCALE = 1e8;
+/** 내성 1 = 목표값 RESIST_SCALE (남는 슬롯 1칸 = 1000, 방어력 1 = 1 보다 크게) */
+const RESIST_SCALE = 1e6;
 
 /** "+ 2 a1 - 1 a2" → "- 2 a1 + 1 a2" */
 function negate(body: string): string {
@@ -295,7 +313,19 @@ function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}):
   // 대미지 목표: y<i>_<l> = 조건 줄 i 의 스킬이 레벨 l 이상이면 1 (l 이 커질수록 앞 레벨도 1)
   const levelVars: string[] = [];
   const levelObj: string[] = [];
-  for (const [i, weights] of opts.levelWeights ?? []) {
+  const allWeights = new Map(opts.levelWeights ?? []);
+  for (const [i, gains] of opts.resist?.gains ?? []) {
+    const w = allWeights.get(i) ?? [];
+    allWeights.set(i, gains.map((_, k) => w[k] ?? 0));
+  }
+  if (opts.resist) {
+    const coefs: [number, string][] = allArmor.map((c) => [c.resist ?? 0, c.name]);
+    for (const [i, gains] of opts.resist.gains) gains.forEach((g, k) => coefs.push([g, `y${i}_${k + 1}`]));
+    if (opts.resist.objective) levelObj.push(...coefs.map(([v, name]) => term(v * RESIST_SCALE, name)));
+    const body = coefs.map(([v, name]) => term(v, name)).filter(Boolean).join(" ");
+    if (opts.resist.min !== undefined) rows.push(`resist: ${body || `0 ${allArmor[0].name}`} >= ${opts.resist.min}`);
+  }
+  for (const [i, weights] of allWeights) {
     const n = needs[i];
     const negBody = negate(needBodies[i] ?? "");
     weights.forEach((w, k) => {
@@ -432,14 +462,14 @@ export function checkHit(input: SearchInput, hit: SearchHit): string[] {
 export function search(input: SearchInput, solve: Solver): SearchOutput {
   if (input.damage) return searchDamage(input, solve);
   const started = Date.now();
-  const needs = needsFor(input);
-  const model = buildModel(input, needs);
+  const { needs, resist } = withResist(input, needsFor(input), true);
+  const model = buildModel(input, needs, { resist });
   const stats: SearchStats = { armor: 0, talismans: 0, decorations: 0, solves: 0, ms: 0 };
   if (!model) return { status: "infeasible", hits: [], stats: { ...stats, ms: Date.now() - started } };
   countModel(stats, model);
   const hits = collect(input, model, input.limit ?? 5, solve, stats);
   stats.ms = Date.now() - started;
-  hits.sort((a, b) => b.spareSlots - a.spareSlots || b.defense - a.defense);
+  hits.sort((a, b) => (b.resist ?? 0) - (a.resist ?? 0) || b.spareSlots - a.spareSlots || b.defense - a.defense);
   return hits.length ? { status: "ok", hits, stats } : { status: "infeasible", hits: [], stats };
 }
 
@@ -460,12 +490,76 @@ function collect(input: SearchInput, model: Model, limit: number, solve: Solver,
     const result = solve(model.lp(cuts), gap !== undefined ? { gap } : undefined);
     stats.solves++;
     if (result.status !== "Optimal") break;
-    hits.push(toBuild(input, model, result.values));
+    const hit = toBuild(input, model, result.values);
+    if (input.resist) hit.resist = hitResist(input, hit.build);
+    hits.push(hit);
     // 호석만 바꾼 결과는 의미가 적어서 방어구 조합 단위로 뺀다
     const chosen = chosenArmor(model, result.values);
     cuts.push(`${chosen.map((n) => `+ 1 ${n}`).join(" ")} <= ${chosen.length - 1}`);
   }
   return hits;
+}
+
+// ---------------- 속성 내성 ----------------
+
+export function hitResist(input: SearchInput, build: Build): number {
+  return resistScore(resistOfSummary(input.ix, summarize(build, input.ix)).total, input.resist?.elements ?? []);
+}
+
+/** 내성 스킬(고른 속성 내성·방어)을 레벨 0 조건 줄로 더하고, 줄마다 레벨별 내성 증가분을 돌려준다 */
+function withResist(input: SearchInput, base: Need[], objective: boolean): { needs: Need[]; resist?: ModelOptions["resist"] } {
+  const r = input.resist;
+  if (!r || !r.elements.length || (!objective && r.min === undefined)) return { needs: base };
+  const needs = [...base];
+  const gains = new Map<number, number[]>();
+  for (const [skillId, table] of resistSkills(input.ix)) {
+    const levels = Math.max(0, ...r.elements.map((k) => table[k]?.length ?? 0));
+    const cumulative = Array.from({ length: levels }, (_, l) => sum(r.elements.map((k) => table[k]?.[l] ?? 0)));
+    if (!cumulative.some((v) => v > 0)) continue;
+    let i = needs.findIndex((n) => n.skillId === skillId);
+    if (i < 0) i = needs.push({ skillId, level: 0, bonus: false }) - 1;
+    gains.set(i, cumulative.map((v, l) => v - (l ? cumulative[l - 1] : 0)));
+  }
+  return { needs, resist: { gains, objective, ...(r.min !== undefined ? { min: r.min } : {}) } };
+}
+
+/** 내성 목표(대미지 없이)에서 의미 있는 스킬 id */
+export function resistRelevantSkills(input: SearchInput): number[] {
+  if (input.damage) return [];
+  return withResist(input, [], true).needs.map((n) => n.skillId);
+}
+
+export type TradeoffPoint = { min: number; hit: SearchHit };
+
+/**
+ * 내성 ↔ 대미지: 대미지 최대 빌드의 내성부터 내성 최대까지 몇 단계로 "내성 N 이상에서 대미지 최대"를 푼다.
+ * input 에 damage 와 resist.elements 가 있어야 한다. onProgress(끝낸 수, 전체)
+ */
+export function resistTradeoff(input: SearchInput, solve: Solver, steps = 4, onProgress?: (done: number, total: number, partial: TradeoffPoint[]) => void): TradeoffPoint[] {
+  if (!input.damage || !input.resist?.elements.length) throw new Error("대미지 설정과 속성이 필요해요");
+  const elements = input.resist.elements;
+  const total = steps + 2;
+  const points: TradeoffPoint[] = [];
+  const top = search({ ...input, limit: 1 }, solve).hits[0];
+  onProgress?.(1, total, points);
+  if (!top) return [];
+  points.push({ min: top.resist!, hit: top });
+  const most = search({ ...input, damage: undefined, resist: { elements }, limit: 1 }, solve).hits[0];
+  onProgress?.(2, total, points);
+  const low = top.resist!;
+  const high = most?.resist ?? low;
+  for (let k = 1; k <= steps; k++) {
+    const min = Math.ceil(low + ((high - low) * k) / steps);
+    if (min <= points[points.length - 1].hit.resist!) {
+      onProgress?.(k + 2, total, points);
+      continue;
+    }
+    const prev = points[points.length - 1].hit.build;
+    const hit = search({ ...input, resist: { elements, min }, limit: 1, damage: { ...input.damage, iterations: 3, start: prev } }, solve).hits[0];
+    if (hit) points.push({ min, hit });
+    onProgress?.(k + 2, total, points);
+  }
+  return points;
 }
 
 // ---------------- 대미지 목표 ----------------
@@ -545,13 +639,15 @@ function damageNeeds(input: SearchInput): { needs: Need[]; initial: Map<string, 
 
 /** 대미지 목표에서 의미 있는 스킬 id (필수 스킬 포함) */
 export function damageRelevantSkills(input: SearchInput): number[] {
-  return damageNeeds(input).needs.map((n) => n.skillId);
+  return withResist(input, damageNeeds(input).needs, false).needs.map((n) => n.skillId);
 }
 
 function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
   const started = Date.now();
   const stats: SearchStats = { armor: 0, talismans: 0, decorations: 0, solves: 0, ms: 0 };
-  const { needs, initial } = damageNeeds(input);
+  const dn = damageNeeds(input);
+  const initial = dn.initial;
+  const { needs, resist } = withResist(input, dn.needs, false);
 
   let ref = input.damage!.start ? skillLevelsOf(input, input.damage!.start) : initial;
   let best: SearchHit | null = null;
@@ -559,7 +655,7 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
   const seen = new Set<string>();
   for (let iter = 0; iter < (input.damage!.iterations ?? 5); iter++) {
     const weights = levelWeights(input, needs, ref);
-    const model = buildModel(input, needs, { levelWeights: weights });
+    const model = buildModel(input, needs, { levelWeights: weights, resist });
     if (!model) break;
     countModel(stats, model);
     const result = solve(model.lp([]), { gap: DAMAGE_GAP });
@@ -567,6 +663,7 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
     if (result.status !== "Optimal") break;
     const hit = toBuild(input, model, result.values);
     hit.damage = hitDamage(input, hit.build);
+    if (input.resist) hit.resist = hitResist(input, hit.build);
     if (!best || hit.damage > best.damage! + 1e-9) {
       best = hit;
       bestWeights = weights;
@@ -582,7 +679,7 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
   const limit = input.limit ?? 5;
   const hits: SearchHit[] = [best];
   if (limit > 1) {
-    const model = buildModel(input, needs, { levelWeights: bestWeights! })!;
+    const model = buildModel(input, needs, { levelWeights: bestWeights!, resist })!;
     const armorKey = (h: SearchHit) => ARMOR_PARTS.map((p) => h.build.armor[p]?.pieceId).join();
     for (const h of collect(input, model, limit, solve, stats, DAMAGE_GAP)) {
       h.damage = hitDamage(input, h.build);

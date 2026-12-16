@@ -222,3 +222,15 @@ progress { width: 100%; }
 .assumptions { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
 .objective { display: flex; gap: 12px; margin: 6px 0; }
 .dmg { color: var(--accent); font-weight: 600; }
+
+/* 속성 내성 */
+.objective { flex-wrap: wrap; }
+.elements { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; }
+.res { font-weight: 600; }
+.resist-limit { margin-top: 12px; }
+.resist-limit .num-row { display: flex; align-items: center; gap: 6px; }
+.tradeoff { margin-bottom: 16px; }
+.tradeoff table { width: 100%; border-collapse: collapse; }
+.tradeoff th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px; border-bottom: 1px solid var(--line); }
+.tradeoff td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.tradeoff progress { width: 100%; }

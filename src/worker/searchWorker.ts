@@ -6,7 +6,7 @@ import { makeIndex } from "../core/build.ts";
 import type { GameIndex } from "../core/build.ts";
 import { loadSolver } from "../core/highs.ts";
 import type { Solver } from "../core/search.ts";
-import { extraSkills, neededTalismans, search } from "../core/search.ts";
+import { extraSkills, neededTalismans, resistTradeoff, search } from "../core/search.ts";
 import { judgeTalisman, rankTalismans } from "../core/talismanTools.ts";
 import type { WorkerRequest, WorkerResponse } from "./protocol.ts";
 
@@ -49,6 +49,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         break;
       case "needed":
         value = neededTalismans(input, ix.pool, solve);
+        break;
+      case "tradeoff":
+        value = resistTradeoff(input, solve, 4, progress);
         break;
       case "judge":
         if (!msg.talisman) throw new Error("판정할 호석이 없음");

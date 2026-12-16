@@ -7,6 +7,7 @@ import { armorSlots, emptyBuild, PART_LABEL, summarize } from "../core/build.ts"
 import type { Build, BuildSummary, DecoList, GameIndex } from "../core/build.ts";
 import type { OwnedArtian, Profile } from "../core/profile.ts";
 import { artianLabel } from "../core/profile.ts";
+import { RES_KEYS, RES_KO, resistOfSummary } from "../core/resist.ts";
 import { DamagePanel, resolveWeapon } from "./Damage.tsx";
 import { Picker } from "./Picker.tsx";
 import type { PickerItem } from "./Picker.tsx";
@@ -471,6 +472,7 @@ function TalismanRow({
 // ---------------- 결과 ----------------
 
 function SummaryPanel({ ix, summary }: { ix: GameIndex; summary: BuildSummary }) {
+  const res = useMemo(() => resistOfSummary(ix, summary), [ix, summary]);
   return (
     <section className="panel summary" aria-label="발동 스킬">
       <h2>발동 스킬</h2>
@@ -536,13 +538,16 @@ function SummaryPanel({ ix, summary }: { ix: GameIndex; summary: BuildSummary })
         <span>
           방어력 {summary.defense.base} (최대 강화 {summary.defense.max})
         </span>
-        <span>불 {summary.resistances.fire}</span>
-        <span>물 {summary.resistances.water}</span>
-        <span>얼음 {summary.resistances.ice}</span>
-        <span>번개 {summary.resistances.thunder}</span>
-        <span>용 {summary.resistances.dragon}</span>
+        {RES_KEYS.map((k) => (
+          <span key={k} title={`방어구 ${summary.resistances[k]} + 스킬 ${res.fromSkills[k]}`}>
+            {RES_KO[k]} {res.total[k]}
+            {res.fromSkills[k] > 0 && <span className="muted small"> (+{res.fromSkills[k]})</span>}
+          </span>
+        ))}
       </div>
-      <p className="muted small">한계돌파 방어력 상승, 스킬로 오르는 방어·내성은 아직 반영하지 않아요.</p>
+      <p className="muted small">
+        내성은 방어구 + 내성 스킬 + 방어 스킬(괄호 안이 스킬 몫)이에요. 방어력은 방어구 값 그대로이고, 한계돌파·방어 스킬로 오르는 몫과 조건부로 오르는 내성(파의룡의 수호 등)은 넣지 않았어요.
+      </p>
     </section>
   );
 }

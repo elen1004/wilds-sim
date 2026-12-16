@@ -2,7 +2,7 @@
 
 import type { GameData } from "../data/schema.ts";
 import type { OwnedTalisman } from "../data/talismans.ts";
-import type { ExtraSkill, NeededOutput, SearchInput, SearchOutput } from "../core/search.ts";
+import type { ExtraSkill, NeededOutput, SearchInput, SearchOutput, TradeoffPoint } from "../core/search.ts";
 import type { Ranking, Verdict } from "../core/talismanTools.ts";
 
 /** ix 는 Worker 가 가지고 있으니 빼고 보낸다 */
@@ -15,6 +15,7 @@ export type JobResults = {
   rank: Ranking;
   needed: NeededOutput;
   judge: Verdict;
+  tradeoff: TradeoffPoint[];
 };
 export type JobType = keyof JobResults;
 

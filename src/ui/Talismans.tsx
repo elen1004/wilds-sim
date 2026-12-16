@@ -14,8 +14,9 @@ import type { SearchRequestInput } from "../worker/protocol.ts";
 import { BUILD_KEY } from "./Builder.tsx";
 import { TalismanQuickAdd } from "./Inventory.tsx";
 import { slotMark, talismanLabel } from "./labels.ts";
+import type { ResKey } from "../core/resist.ts";
 import type { SearchSettings } from "./Search.tsx";
-import { SETTINGS_KEY, defaultSettings } from "./Search.tsx";
+import { SETTINGS_KEY, defaultSettings, elementsLabel } from "./Search.tsx";
 import { getSearchClient } from "./searchClient.ts";
 import { readDamageSettings, resolveWeapon } from "./Damage.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
@@ -30,7 +31,9 @@ export type Target = {
   required: Requirement[];
   includeCrafted: boolean;
   /** 없으면 "slots" (M3.5 때 저장한 목표) */
-  objective?: "slots" | "damage";
+  objective?: "slots" | "damage" | "resist";
+  /** 내성 속성과 (대미지 목표일 때) 하한 */
+  resist?: { elements: ResKey[]; min: number | null };
 };
 
 const TARGETS_KEY = "wildssim.targets.v1";
@@ -58,12 +61,14 @@ function currentTarget(): Target {
     required: s.required,
     includeCrafted: s.includeCrafted,
     objective: s.objective,
+    resist: { elements: s.resistElements, min: s.resistMin },
   };
 }
 
 const isDamage = (t: Target) => t.objective === "damage";
 /** 계산할 수 있는 목표인지 (스킬 목표는 스킬이 있어야, 대미지 목표는 없어도 됨) */
-const usableTarget = (t: Target) => t.required.length > 0 || isDamage(t);
+const isResist = (t: Target) => t.objective === "resist" && !!t.resist?.elements.length;
+const usableTarget = (t: Target) => t.required.length > 0 || isDamage(t) || isResist(t);
 
 /**
  * 목표 + 헌터 프로필 → 탐색 요청. 아티아 무기는 이 헌터의 것이 있으면 그 값으로.
@@ -85,14 +90,22 @@ function targetInput(ix: GameIndex, t: Target, profile: Profile, opts: { damage?
     const w = resolveWeapon(ix, weaponId, artian?.uid, profile);
     if ("problem" in w) throw new Error(w.problem);
     input.damage = { weapon: w.stats, settings: readDamageSettings() };
+    if (t.resist?.elements.length && t.resist.min !== null) input.resist = { elements: t.resist.elements, min: t.resist.min };
   }
+  if ((opts.damage ?? true) && isResist(t)) input.resist = { elements: t.resist!.elements };
   return input;
 }
 
 function targetText(t: Target, ix: GameIndex): string {
   const weapon = t.weaponId !== null ? (ix.weapon.get(t.weaponId)?.name.ko ?? "?") : "무기 없음";
   const skills = t.required.map((r) => `${ix.skill.get(r.skillId)?.name.ko ?? "?"} ${r.level}`).join(" · ");
-  return `${weapon} — ${skills || "스킬 없음"}${isDamage(t) ? " · 대미지 최대" : ""}`;
+  const res = t.resist?.elements.length ? elementsLabel(t.resist.elements) : "";
+  const goal = isDamage(t)
+    ? ` · 대미지 최대${res && t.resist!.min !== null ? ` (${res} 내성 ${t.resist!.min} 이상)` : ""}`
+    : isResist(t)
+      ? ` · ${res} 내성 최대`
+      : "";
+  return `${weapon} — ${skills || "스킬 없음"}${goal}`;
 }
 
 const slotsLabel = (slots: { kind: string; size: number }[]) =>
@@ -102,7 +115,9 @@ const outcomeText = (o: Outcome, damageTarget = false) =>
   !o.ok
     ? "불가능"
     : o.damage !== undefined
-      ? `기대 대미지 ${o.damage.toFixed(1)} · 남는 슬롯 ${o.spareSlots}`
+      ? `기대 대미지 ${o.damage.toFixed(1)}${o.resist !== undefined ? ` · 내성 ${o.resist}` : ""} · 남는 슬롯 ${o.spareSlots}`
+      : o.resist !== undefined
+        ? `내성 ${o.resist} · 남는 슬롯 ${o.spareSlots}`
       : damageTarget
         ? "가능 (대미지 계산은 생략)"
         : `가능 · 남는 슬롯 ${o.spareSlots}`;
@@ -219,6 +234,10 @@ function RankPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile; t
       const p = ((o.damage - r.baseline.damage) / r.baseline.damage) * 100;
       return p > 0.05 ? `감정 호석 없을 때보다 대미지 +${p.toFixed(1)}%` : "감정 호석 없을 때와 비슷";
     }
+    if (o.resist !== undefined && r.baseline.resist !== undefined && o.resist !== r.baseline.resist) {
+      const d = o.resist - r.baseline.resist;
+      return `감정 호석 없을 때보다 내성 ${d > 0 ? "+" : ""}${d}`;
+    }
     const d = o.spareSlots - r.baseline.spareSlots;
     return d > 0 ? `감정 호석 없을 때보다 슬롯 +${d}` : "감정 호석 없을 때와 같음";
   };
@@ -238,7 +257,9 @@ function RankPanel({ ix, profile, target }: { ix: GameIndex; profile: Profile; t
       <p className="muted small">
         {isDamage(target)
           ? "호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때의 기대 대미지로 줄을 세워요. 10초쯤 걸려요. 다른 호석에 완전히 밀리는 호석은 건너뛰고, \"추정\"은 상위 빌드의 방어구 안에서만 계산한 값이에요."
-          : "호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때, 목표를 맞추는지와 남는 슬롯으로 줄을 세워요."}
+          : isResist(target)
+            ? `호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때의 ${elementsLabel(target.resist!.elements)} 내성${target.resist!.elements.length > 1 ? " 합" : ""}, 그다음 남는 슬롯으로 줄을 세워요.`
+            : "호석 하나씩 꽂고 방어구·장식주를 다시 맞췄을 때, 목표를 맞추는지와 남는 슬롯으로 줄을 세워요."}
       </p>
       {!usableTarget(target) && <NoSkills />}
       {job.progress && <progress max={job.progress[1]} value={job.progress[0]} />}
