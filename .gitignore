@@ -1,0 +1,11 @@
+node_modules/
+# MHDB 원본 응답 (npm run data:fetch 로 다시 받을 수 있음)
+data/raw/
+dist/
+# 내 호석 목록 등 개인 내보내기 파일은 저장소에 올리지 않음
+talismans_list.txt
+talismans*.json
+equip_dump*.json
+*.tmp.ts
+# 이 PC 전용 설정
+.claude/

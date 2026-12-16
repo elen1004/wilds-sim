@@ -1,0 +1,8 @@
+{
+  "_comment": "MHDB 데이터 보정. patch: id별로 필드 덮어쓰기, add: 새 항목 추가(앱 형식 그대로), remove: id 목록 삭제. 키는 skills/armor/armorSets/decorations/charms/weapons. _notes 에 이유를 남긴다.",
+  "_notes": {},
+  "gameVersion": "1.042",
+  "patch": {},
+  "add": {},
+  "remove": {}
+}
