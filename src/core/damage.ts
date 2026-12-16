@@ -34,7 +34,7 @@ export const MELEE: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
 
 export type Condition =
   | "enraged" | "fullHealth" | "redHealth" | "counter" | "adrenaline" | "stamina" | "latent" | "guard" | "foray" | "draw"
-  | "overcome" | "meal" | "clash" | "burst" | "guts" | "ailment" | "bind";
+  | "overcome" | "meal" | "clash" | "burst" | "guts" | "ailment" | "bind" | "coalescence";
 
 export const CONDITIONS: { id: Condition; label: string; uptime: number }[] = [
   { id: "enraged", label: "몬스터 분노 중", uptime: 0.5 },
@@ -54,6 +54,7 @@ export const CONDITIONS: { id: Condition; label: string; uptime: number }[] = [
   { id: "guts", label: "근성 발동 전 (주인의 혼)", uptime: 0.9 },
   { id: "ailment", label: "내가 상태 이상 중 (주인의 분노)", uptime: 0.1 },
   { id: "bind", label: "속박에서 풀린 뒤 (동봉룡의 반역)", uptime: 0.05 },
+  { id: "coalescence", label: "상태 이상에서 회복한 뒤 (전화위복)", uptime: 0.3 },
 ];
 
 export type DamageSettings = {
@@ -98,9 +99,15 @@ type Mods = {
   handicraft: number;
 };
 
-type Ctx = { settings: DamageSettings; element: ElementType | null; levels: Map<string, number> };
+type Ctx = { settings: DamageSettings; kind: WeaponKind; element: ElementType | null; levels: Map<string, number> };
 /** v = 그 레벨의 게임 수치 4개 */
 type Effect = { label?: string; condition?: Condition; apply: (m: Mods, v: number[], u: number, ctx: Ctx) => void };
+
+/** 전화위복에서 속성 배율이 큰 쪽(데이터 1번째 값)을 쓰는 무기군: 중량·단발/차지 비중이 큰 무기.
+ *  나머지(한손검·쌍검·태도·랜스·조충곤·활·보우건)는 2번째 값. 사용자가 찾은 무기군 구분 (2026-12-16) */
+export const COALESCENCE_HEAVY: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
+  "great-sword", "hammer", "hunting-horn", "gunlance", "switch-axe", "charge-blade",
+]);
 
 const ELEMENTS: ReadonlySet<string> = new Set(["fire", "water", "thunder", "ice", "dragon"]);
 
@@ -153,6 +160,17 @@ const EFFECTS: Record<string, Effect> = {
     condition: "enraged",
     apply: (m, v, u, c) => { if (c.element) { m.elementMul *= 1 + (v[0] / 100 - 1) * u; m.elementAdd += v[1] * u; } },
   },
+  // 전화위복: [속성 배율% (중량 무기군), 속성 배율% (경량·연타 무기군), 상태 이상 축적 배율%, 0]
+  // Lv1~3 = 110/105/105, 120/110/110, 130/115/115 — 사용자가 찾은 값과 게임 데이터가 같음.
+  // 상태 이상 축적은 대미지가 아니라서 여기서는 안 씀. 상태 이상에서 회복한 뒤 잠깐 발동 → 가동률만큼 반영
+  HunterSkill_113: {
+    condition: "coalescence",
+    apply: (m, v, u, c) => {
+      if (!c.element) return;
+      const mul = (COALESCENCE_HEAVY.has(c.kind) ? v[0] : v[1]) / 100;
+      m.elementMul *= 1 + (mul - 1) * u;
+    },
+  },
 };
 for (const [key, element] of Object.entries(ELEMENT_ATTACK)) {
   // 속성 공격 강화: [배율%, 더하기(실제값)] — 무기 속성이 같을 때만
@@ -161,7 +179,7 @@ for (const [key, element] of Object.entries(ELEMENT_ATTACK)) {
 
 /** 대미지에 영향이 있지만 수치를 확실히 몰라 계산에 넣지 않은 스킬 */
 const NOT_COUNTED = new Set([
-  "연격", "회심격【속성】", "전화위복", "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
+  "연격", "회심격【속성】", "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
   "화룡의 힘", "해룡의 와뢰", "염옥소의 반역", "오메가 공명", "암흑기사의 증표", "모피의 고양", "천인룡의 투지",
   "화무의 기도", "용화의 기도", "몽화의 기도", "축요의 기도", "눈사자의 투지", "권의 극에 달한 자",
 ]);
@@ -241,7 +259,7 @@ export type DamageResult = {
 /** levels: 게임 스킬 이름표 → 레벨 (시리즈·그룹 스킬은 발동 레벨) */
 export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<string, number>, settings: DamageSettings): DamageResult {
   const m: Mods = { attackMul: 1, attackAdd: 0, affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0 };
-  const ctx: Ctx = { settings, element: w.element?.type ?? null, levels };
+  const ctx: Ctx = { settings, kind: w.kind, element: w.element?.type ?? null, levels };
   const conditions: Condition[] = [];
   const notCounted: string[] = [];
   for (const [key, level] of levels) {

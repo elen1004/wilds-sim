@@ -89,6 +89,28 @@ describe("대미지 공식", () => {
     expect(damageFromLevels(di, plain, levels({ "거극룡의 묵시록": 2 }), all).element).toBe(0);
   });
 
+  it("전화위복: 무기군별 속성 배율 (중량 1.1/1.2/1.3, 경량 1.05/1.1/1.15)", () => {
+    expect(ix.skill.get(sid("전화위복"))!.params!.values).toEqual([[110, 105, 105, 0], [120, 110, 110, 0], [130, 115, 115, 0]]);
+    expect(di.damageSkills).toContain(sid("전화위복"));
+    const all = { ...exact, uptime: { coalescence: 1 } };
+    const gs: WeaponStats = { ...plain, element: { type: "ice", value: 40 } };
+    const db: WeaponStats = { ...gs, kind: "dual-blades" };
+    const ls: WeaponStats = { ...gs, kind: "long-sword" };
+    const cb: WeaponStats = { ...gs, kind: "charge-blade" };
+    expect(damageFromLevels(di, gs, levels({ 전화위복: 1 }), all).element).toBeCloseTo(40 * 1.1, 6);
+    expect(damageFromLevels(di, gs, levels({ 전화위복: 3 }), all).element).toBeCloseTo(40 * 1.3, 6);
+    expect(damageFromLevels(di, cb, levels({ 전화위복: 2 }), all).element).toBeCloseTo(40 * 1.2, 6);
+    expect(damageFromLevels(di, db, levels({ 전화위복: 3 }), all).element).toBeCloseTo(40 * 1.15, 6);
+    expect(damageFromLevels(di, ls, levels({ 전화위복: 2 }), all).element).toBeCloseTo(40 * 1.1, 6);
+    const r = damageFromLevels(di, gs, levels({ 전화위복: 3 }), { ...exact, uptime: { coalescence: 0.5 } });
+    expect(r.element).toBeCloseTo(40 * 1.15, 6);
+    expect(r.conditions).toEqual(["coalescence"]);
+    expect(r.notCounted).toEqual([]);
+    // 물리와 무속성 무기는 영향 없음
+    expect(damageFromLevels(di, gs, levels({ 전화위복: 3 }), all).attack).toBe(200);
+    expect(damageFromLevels(di, plain, levels({ 전화위복: 3 }), all).element).toBe(0);
+  });
+
   it("아티아 속성은 표시값 / 10, 상태 이상은 속성 대미지 아님", () => {
     const w = ix.weapon.get(wid("아티아 쌍검 (R8)"))!;
     expect(weaponStats(w, { attack: 190, affinity: 5, element: { type: "fire", value: 300 } }).element).toEqual({ type: "fire", value: 30 });
