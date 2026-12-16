@@ -1,0 +1,422 @@
+// M3 탐색 화면: 원하는 스킬을 고르면 이 헌터의 장비(보유 호석·한계돌파·아티아 무기)로 맞출 수 있는 조합을 찾는다.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Build, GameIndex } from "../core/build.ts";
+import { PART_LABEL, emptyBuild, summarize } from "../core/build.ts";
+import type { Profile } from "../core/profile.ts";
+import type { ExtraSkill, Requirement, SearchHit, SearchOutput } from "../core/search.ts";
+import type { ArmorPart, GameData } from "../data/schema.ts";
+import { ARMOR_PARTS } from "../data/schema.ts";
+import { BUILD_KEY, applyProfile } from "./Builder.tsx";
+import type { PickerItem } from "./Picker.tsx";
+import { Picker } from "./Picker.tsx";
+import { SearchClient } from "./searchClient.ts";
+import { usePersistentState } from "./usePersistentState.ts";
+
+type SearchSettings = {
+  required: Requirement[];
+  includeCrafted: boolean;
+  /** 빌더에서 고른 방어구 부위를 그대로 쓰기 */
+  fixParts: ArmorPart[];
+  excluded: number[];
+};
+
+const SETTINGS_KEY = "wildssim.search.v1";
+const defaultSettings = (): SearchSettings => ({ required: [], includeCrafted: true, fixParts: [], excluded: [] });
+
+// Worker 는 한 번만 띄워 두고 화면을 오가도 계속 쓴다 (HiGHS 를 다시 불러오지 않게)
+let client: { data: GameData; c: SearchClient } | null = null;
+function getClient(data: GameData): SearchClient {
+  if (client?.data !== data) {
+    client?.c.dispose();
+    client = { data, c: new SearchClient(data) };
+  }
+  return client.c;
+}
+
+type Props = { ix: GameIndex; profile: Profile; goBuilder: () => void };
+
+export function Search({ ix, profile, goBuilder }: Props) {
+  const [stored, setSettings] = usePersistentState<SearchSettings>(SETTINGS_KEY, defaultSettings);
+  const settings = { ...defaultSettings(), ...stored };
+  const [build, setBuild] = usePersistentState<Build>(BUILD_KEY, emptyBuild);
+  // build 는 빌더와 같은 저장값. 무기·고정 부위를 읽고, 결과를 보낼 때 덮어쓴다
+  const effective = useMemo(() => applyProfile(build, profile), [build, profile]);
+
+  const [result, setResult] = useState<SearchOutput | null>(null);
+  const [busy, setBusy] = useState<"search" | "extra" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [extra, setExtra] = useState<{ done: number; total: number; found: ExtraSkill[] } | null>(null);
+  const ticket = useRef(0);
+
+  const update = (fn: (s: SearchSettings) => SearchSettings) => setSettings((s) => fn({ ...defaultSettings(), ...s }));
+
+  // 조건이 바뀌면 이전 결과는 맞지 않으니 지운다
+  const inputKey = JSON.stringify([settings, effective.weaponId, effective.weaponBonus, profile.talismans.length, profile.transcended]);
+  useEffect(() => {
+    ticket.current++;
+    setResult(null);
+    setExtra(null);
+    setBusy(null);
+  }, [inputKey]);
+
+  const fixed: Partial<Record<ArmorPart, number>> = {};
+  for (const part of settings.fixParts) {
+    const eq = effective.armor[part];
+    if (eq) fixed[part] = eq.pieceId;
+  }
+  const requestInput = () => ({
+    weaponId: effective.weaponId,
+    ...(effective.weaponBonus ? { weaponBonus: effective.weaponBonus } : {}),
+    ...(effective.artianUid ? { artianUid: effective.artianUid } : {}),
+    talismans: profile.talismans,
+    transcended: profile.transcended,
+    required: settings.required,
+    fixed,
+    excluded: settings.excluded,
+    includeCrafted: settings.includeCrafted,
+    limit: 8,
+  });
+
+  const run = async (kind: "search" | "extra") => {
+    const my = ++ticket.current;
+    setBusy(kind);
+    setError(null);
+    if (kind === "extra") setExtra({ done: 0, total: 0, found: [] });
+    try {
+      const c = getClient(ix.data);
+      if (kind === "search") {
+        const out = await c.search(requestInput());
+        if (my === ticket.current) setResult(out);
+      } else {
+        const found = await c.extraSkills(requestInput(), (done, total, partial) => {
+          if (my === ticket.current) setExtra({ done, total, found: partial });
+        });
+        if (my === ticket.current) setExtra((e) => ({ done: e?.total ?? 0, total: e?.total ?? 0, found }));
+      }
+    } catch (e) {
+      if (my === ticket.current) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (my === ticket.current) setBusy(null);
+    }
+  };
+
+  const weapon = effective.weaponId !== null ? ix.weapon.get(effective.weaponId) : undefined;
+  const weaponSkillsWithoutWeapon = weapon ? [] : settings.required.filter((r) => ix.skill.get(r.skillId)?.kind === "weapon");
+  const sendToBuilder = (hit: SearchHit) => {
+    // 빌더 쪽 무기 선택(아티아 uid 등)은 그대로 두고 방어구·호석·장식주만 바꾼다
+    // 화면이 바로 바뀌어 이 컴포넌트의 저장 효과가 돌지 않으니 직접 저장한다
+    const next: Build = { ...build, weaponDecorations: hit.build.weaponDecorations, armor: hit.build.armor, talisman: hit.build.talisman };
+    try {
+      localStorage.setItem(BUILD_KEY, JSON.stringify(next));
+    } catch {
+      // 저장이 막혀 있으면 빌더에 반영되지 않음
+    }
+    setBuild(next);
+    goBuilder();
+  };
+
+  return (
+    <div className="builder search-view">
+      <section className="panel" aria-label="탐색 조건">
+        <div className="panel-head">
+          <h2>원하는 스킬</h2>
+          <button type="button" className="ghost" disabled={!settings.required.length} onClick={() => update((s) => ({ ...s, required: [] }))}>
+            모두 지우기
+          </button>
+        </div>
+        <RequirementList ix={ix} required={settings.required} onChange={(required) => update((s) => ({ ...s, required }))} />
+
+        <h3>기준</h3>
+        <p className="small">
+          무기: {weapon ? <strong>{weapon.name.ko}</strong> : <span className="muted">없음</span>}{" "}
+          <button type="button" className="link" onClick={goBuilder}>
+            빌더에서 바꾸기
+          </button>
+          {weaponSkillsWithoutWeapon.length > 0 && (
+            <>
+              <br />
+              <span className="warn">
+                {weaponSkillsWithoutWeapon.map((r) => ix.skill.get(r.skillId)?.name.ko).join(", ")}은(는) 무기 스킬이라 무기 슬롯 장식주로 맞춰요. 빌더에서 무기를 먼저 고르세요.
+              </span>
+            </>
+          )}
+          <br />
+          <span className="muted">
+            보유 호석 {profile.talismans.length}개 · 한계돌파 방어구 {profile.transcended.length}개 · 장식주는 모두 있다고 봐요
+          </span>
+        </p>
+        <label className="check small">
+          <input type="checkbox" checked={settings.includeCrafted} onChange={(e) => update((s) => ({ ...s, includeCrafted: e.target.checked }))} />
+          제작 호석도 후보로 쓰기
+        </label>
+        <div className="small fix-parts">
+          <span className="muted">빌더 방어구 고정:</span>
+          {ARMOR_PARTS.map((part) => {
+            const eq = effective.armor[part];
+            const on = settings.fixParts.includes(part);
+            return (
+              <label key={part} className="check" title={eq ? ix.armor.get(eq.pieceId)?.name.ko : "빌더에서 고른 방어구 없음"}>
+                <input
+                  type="checkbox"
+                  disabled={!eq}
+                  checked={on && !!eq}
+                  onChange={(e) => update((s) => ({ ...s, fixParts: e.target.checked ? [...s.fixParts, part] : s.fixParts.filter((p) => p !== part) }))}
+                />
+                {PART_LABEL[part]}
+              </label>
+            );
+          })}
+        </div>
+        {settings.excluded.length > 0 && (
+          <div className="small excluded">
+            <span className="muted">뺀 방어구:</span>
+            {settings.excluded.map((id) => (
+              <button key={id} type="button" className="chip" title="다시 쓰기" onClick={() => update((s) => ({ ...s, excluded: s.excluded.filter((x) => x !== id) }))}>
+                {ix.armor.get(id)?.name.ko ?? id} ×
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="search-actions">
+          <button type="button" className="primary" disabled={!settings.required.length || busy !== null} onClick={() => run("search")}>
+            {busy === "search" ? "찾는 중…" : "장비 찾기"}
+          </button>
+          <button type="button" disabled={busy !== null} onClick={() => run("extra")}>
+            {busy === "extra" ? "확인 중…" : "가능한 레벨 보기"}
+          </button>
+        </div>
+        {error && <p className="problems">{error}</p>}
+        {extra && (
+          <ExtraList
+            ix={ix}
+            extra={extra}
+            busy={busy === "extra"}
+            onAdd={(skillId, level) =>
+              update((s) => {
+                const has = s.required.some((r) => r.skillId === skillId);
+                const required = has
+                  ? s.required.flatMap((r) => (r.skillId !== skillId ? [r] : level > 0 ? [{ skillId, level }] : []))
+                  : level > 0 ? [...s.required, { skillId, level }] : s.required;
+                return { ...s, required };
+              })
+            }
+          />
+        )}
+      </section>
+
+      <section className="panel results" aria-label="탐색 결과">
+        <h2>결과</h2>
+        {!result && !busy && <p className="note">스킬을 고르고 "장비 찾기"를 누르세요. 남는 슬롯이 많은 조합부터 보여줘요.</p>}
+        {busy === "search" && <p className="note">찾는 중…</p>}
+        {result?.status === "infeasible" && (
+          <p className="note">이 헌터의 장비로는 이 조건을 맞출 수 없어요. "가능한 레벨 보기"를 누르면 어느 스킬을 얼마나 낮추면 되는지 알려줘요.</p>
+        )}
+        {result?.status === "ok" && (
+          <>
+            <p className="muted small">
+              {result.hits.length}개 · {result.stats.ms}ms (후보 방어구 {result.stats.armor} · 호석 {result.stats.talismans})
+            </p>
+            {result.hits.map((hit, i) => (
+              <HitCard
+                key={i}
+                ix={ix}
+                hit={hit}
+                required={settings.required}
+                onUse={() => sendToBuilder(hit)}
+                onExclude={(id) => update((s) => ({ ...s, excluded: [...s.excluded, id] }))}
+              />
+            ))}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// ---------------- 조건 ----------------
+
+function levelOptions(ix: GameIndex, skillId: number): { level: number; label: string }[] {
+  const s = ix.skill.get(skillId)!;
+  if (s.kind === "set" || s.kind === "group") {
+    return (ix.bonus.get(skillId)?.thresholds ?? []).map((t) => ({
+      level: t.level,
+      label: `${s.ranks.find((r) => r.level === t.level)?.name?.ko ?? "Lv" + t.level} (${t.pieces}부위)`,
+    }));
+  }
+  return Array.from({ length: s.maxLevel }, (_, i) => ({ level: i + 1, label: `Lv${i + 1}` }));
+}
+
+const KIND_LABEL = { weapon: "무기 스킬", armor: "방어구 스킬", set: "시리즈", group: "그룹" } as const;
+
+function RequirementList({ ix, required, onChange }: { ix: GameIndex; required: Requirement[]; onChange: (r: Requirement[]) => void }) {
+  const items = useMemo((): PickerItem<number>[] => {
+    const usable = new Set<number>();
+    for (const p of ix.data.armor) [...p.skills.map((s) => s.skillId), ...p.bonusSkills].forEach((id) => usable.add(id));
+    for (const d of ix.data.decorations) d.skills.forEach((s) => usable.add(s.skillId));
+    for (const c of ix.data.charms) c.skills.forEach((s) => usable.add(s.skillId));
+    for (const w of ix.data.weapons) w.skills.forEach((s) => usable.add(s.skillId));
+    return ix.data.skills
+      .filter((s) => usable.has(s.id) && (s.kind === "set" || s.kind === "group" ? ix.bonus.has(s.id) : true))
+      .map((s) => ({ key: s.id, label: s.name.ko, detail: `${KIND_LABEL[s.kind as keyof typeof KIND_LABEL] ?? s.kind} · 최대 ${s.kind === "set" || s.kind === "group" ? (ix.bonus.get(s.id)?.thresholds.at(-1)?.pieces ?? "?") + "부위" : "Lv" + s.maxLevel}`, search: s.name.en }))
+      .sort((a, b) => a.label.localeCompare(b.label, "ko"));
+  }, [ix]);
+  const available = items.filter((i) => !required.some((r) => r.skillId === i.key));
+
+  return (
+    <div className="requirements">
+      {required.length === 0 && <p className="note">아직 고른 스킬이 없어요.</p>}
+      {required.map((r) => {
+        const s = ix.skill.get(r.skillId);
+        if (!s) return null;
+        const options = levelOptions(ix, r.skillId);
+        return (
+          <div key={r.skillId} className="req-row">
+            <span className="name">
+              {s.name.ko}
+              {(s.kind === "set" || s.kind === "group") && <span className={`tag ${s.kind}`}>{s.kind === "set" ? "시리즈" : "그룹"}</span>}
+            </span>
+            <select
+              aria-label={`${s.name.ko} 레벨`}
+              value={r.level}
+              onChange={(e) => onChange(required.map((x) => (x.skillId === r.skillId ? { ...x, level: Number(e.target.value) } : x)))}
+            >
+              {options.map((o) => (
+                <option key={o.level} value={o.level}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="ghost icon" aria-label={`${s.name.ko} 빼기`} onClick={() => onChange(required.filter((x) => x.skillId !== r.skillId))}>
+              ×
+            </button>
+          </div>
+        );
+      })}
+      <Picker
+        items={available}
+        value={null}
+        placeholder="스킬 추가 (이름·초성 검색)"
+        onChange={(id) => {
+          if (id === null) return;
+          const top = levelOptions(ix, id).at(-1)?.level ?? 1;
+          onChange([...required, { skillId: id, level: top }]);
+        }}
+      />
+    </div>
+  );
+}
+
+function ExtraList({ ix, extra, busy, onAdd }: { ix: GameIndex; extra: { done: number; total: number; found: ExtraSkill[] }; busy: boolean; onAdd: (skillId: number, level: number) => void }) {
+  const sorted = [...extra.found].sort((a, b) => (ix.skill.get(a.skillId)?.name.ko ?? "").localeCompare(ix.skill.get(b.skillId)?.name.ko ?? "", "ko"));
+  const lower = sorted.filter((e) => e.best < e.current);
+  const raise = sorted.filter((e) => e.best > e.current);
+  const levelLabel = (skillId: number, level: number) => {
+    const s = ix.skill.get(skillId)!;
+    if (level === 0) return "빼기";
+    return s.kind === "set" || s.kind === "group" ? (s.ranks.find((r) => r.level === level)?.name?.ko ?? `Lv${level}`) : `Lv${level}`;
+  };
+  const chips = (list: ExtraSkill[], title: string) => (
+    <div className="extra-list">
+      {list.map((e) => (
+        <button key={e.skillId} type="button" className="chip" title={title} onClick={() => onAdd(e.skillId, e.best)}>
+          {ix.skill.get(e.skillId)!.name.ko} {e.current > 0 ? `Lv${e.current}→` : ""}
+          {levelLabel(e.skillId, e.best)}
+        </button>
+      ))}
+    </div>
+  );
+  return (
+    <div className="extra">
+      {busy && (
+        <>
+          <h3>
+            확인 중 {extra.total > 0 && <span className="muted small">({extra.done}/{extra.total})</span>}
+          </h3>
+          <progress max={extra.total || 1} value={extra.done} />
+        </>
+      )}
+      {lower.length > 0 && (
+        <>
+          <h3>낮추면 맞출 수 있어요</h3>
+          {chips(lower, "이 레벨로 낮추기")}
+          <p className="muted small">다른 조건은 그대로 두고 이 스킬 하나만 낮췄을 때의 최고 레벨이에요.</p>
+        </>
+      )}
+      {raise.length > 0 && (
+        <>
+          <h3>더 넣을 수 있는 스킬</h3>
+          {chips(raise, "원하는 스킬에 넣기")}
+          <p className="muted small">누르면 그 레벨로 원하는 스킬에 넣어요. 하나씩 넣고 다시 확인하세요 (둘을 함께 최고로 올리지는 못할 수 있어요).</p>
+        </>
+      )}
+      {!busy && sorted.length === 0 && <p className="note">더 올리거나 낮출 수 있는 스킬이 없어요. 원하는 스킬 중 하나를 빼 보세요.</p>}
+    </div>
+  );
+}
+
+// ---------------- 결과 ----------------
+
+function HitCard({ ix, hit, required, onUse, onExclude }: { ix: GameIndex; hit: SearchHit; required: Requirement[]; onUse: () => void; onExclude: (pieceId: number) => void }) {
+  const summary = useMemo(() => summarize(hit.build, ix), [hit, ix]);
+  const want = new Set(required.map((r) => r.skillId));
+  const decoCounts = new Map<number, number>();
+  for (const s of summary.slots) if (s.decorationId !== null) decoCounts.set(s.decorationId, (decoCounts.get(s.decorationId) ?? 0) + 1);
+  const t = hit.build.talisman;
+  const others = summary.skills.filter((s) => !want.has(s.skillId));
+
+  return (
+    <article className="hit">
+      <div className="hit-head">
+        <span>
+          남는 슬롯 <strong>{hit.spareSlots}</strong> · 방어력 {hit.defense}
+        </span>
+        <button type="button" className="primary" onClick={onUse}>
+          빌더로 보내기
+        </button>
+      </div>
+      <ul className="hit-armor">
+        {ARMOR_PARTS.map((part) => {
+          const eq = hit.build.armor[part]!;
+          const piece = ix.armor.get(eq.pieceId)!;
+          return (
+            <li key={part}>
+              <span className="muted">{PART_LABEL[part]}</span> {piece.name.ko}
+              {eq.transcended && <span className="tag transcend">한계돌파</span>}
+              <button type="button" className="link small" title="이 방어구 없이 다시 찾기" onClick={() => onExclude(piece.id)}>
+                빼기
+              </button>
+            </li>
+          );
+        })}
+        <li>
+          <span className="muted">호석</span>{" "}
+          {t?.kind === "owned"
+            ? `R${t.talisman.rarity} ` + t.talisman.skills.map((s) => `${ix.skill.get(s.skillId)?.name.ko} ${s.level}`).join(" / ")
+            : t?.kind === "crafted"
+              ? `${ix.charm.get(t.charmId)?.name.ko} (제작)`
+              : "없어도 됨"}
+        </li>
+      </ul>
+      <p className="small">
+        <span className="muted">장식주 </span>
+        {[...decoCounts].map(([id, n]) => `${ix.decoration.get(id)?.name.ko}${n > 1 ? ` ×${n}` : ""}`).join(", ") || "없음"}
+      </p>
+      {others.length > 0 && (
+        <p className="small muted">
+          덤 스킬: {others.map((s) => `${ix.skill.get(s.skillId)?.name.ko} ${s.level}`).join(", ")}
+        </p>
+      )}
+      {summary.bonuses.some((b) => b.level > 0 && !want.has(b.skillId)) && (
+        <p className="small muted">
+          덤 시리즈·그룹:{" "}
+          {summary.bonuses
+            .filter((b) => b.level > 0 && !want.has(b.skillId))
+            .map((b) => ix.skill.get(b.skillId)?.name.ko)
+            .join(", ")}
+        </p>
+      )}
+    </article>
+  );
+}

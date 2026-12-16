@@ -175,3 +175,22 @@ input:not([type="checkbox"]), textarea { background: var(--panel-2); border: 1px
   .quick-label { width: 100%; }
   .quick-line .picker { flex-basis: 100%; }
 }
+
+/* ---- 탐색 (M3) ---- */
+.search-view .results { min-height: 200px; }
+.requirements { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.req-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.req-row .name { display: flex; gap: 6px; align-items: center; }
+.check { display: inline-flex; gap: 4px; align-items: center; margin-right: 10px; }
+.fix-parts, .excluded { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 8px; }
+.search-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.search-actions button { padding: 8px 16px; }
+.extra progress { width: 100%; }
+.extra-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.hit { border-top: 1px solid var(--line); padding: 12px 0 4px; }
+.hit-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hit-armor { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 3px; font-size: 0.92rem; }
+.hit-armor li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.hit-armor .link { margin-left: auto; font-size: 0.8rem; }
+.tag.transcend { color: var(--accent); }
+.warn { color: var(--accent); }
