@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { initialStore, newProfile, repairStore, uniqueName, upsertProfile } from "./profile.ts";
+import type { GameData } from "../data/schema.ts";
+import { makeIndex } from "./build.ts";
+import { initialStore, newProfile, profileProblems, repairStore, uniqueName, upsertProfile } from "./profile.ts";
 import type { ProfileStore } from "./profile.ts";
 
 describe("프로필 저장소", () => {
@@ -42,5 +46,30 @@ describe("프로필 저장소", () => {
     expect(newProfile("  친구   B ").name).toBe("친구 B");
     expect(newProfile("   ").name).toBe("이름 없음");
     expect(newProfile("가".repeat(50)).name).toHaveLength(30);
+  });
+});
+
+describe("받은 프로필 검사", () => {
+  const data = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "public", "data", "wilds-data.json"), "utf8")) as GameData;
+  const ix = makeIndex(data);
+  const sid = (ko: string) => data.skills.find((s) => s.name.ko === ko)!.id;
+
+  it("최대 레벨을 넘는 스킬, 이상한 레어도·슬롯, 같은 스킬 두 번을 잡는다", () => {
+    const p = newProfile("친구", [
+      { rarity: 7, favorite: false, skills: [{ skillId: sid("공격"), level: 9 }], slots: [] },
+      { rarity: 9, favorite: false, skills: [], slots: [{ kind: "armor", size: 4 }] },
+      { rarity: 8, favorite: false, skills: [{ skillId: sid("간파"), level: 1 }, { skillId: sid("간파"), level: 1 }], slots: [] },
+    ]);
+    const problems = profileProblems(p, ix);
+    expect(problems[0]).toContain("공격 최대 Lv5");
+    expect(problems[1]).toContain("레어도 9");
+    expect(problems[1]).toContain("슬롯 크기는 1~3");
+    expect(problems[2]).toContain("같은 스킬이 두 번");
+  });
+
+  it("레벨은 맞지만 생성표에 없는 호석은 개수로 알려준다", () => {
+    // 무기 슬롯은 R8 에서만 나옴
+    const p = newProfile("친구", [{ rarity: 5, favorite: false, skills: [{ skillId: sid("공격"), level: 1 }], slots: [{ kind: "weapon", size: 1 }] }]);
+    expect(profileProblems(p, ix)).toEqual([expect.stringContaining("생성표에 없는 조합(또는 레어도)의 호석 1개")]);
   });
 });

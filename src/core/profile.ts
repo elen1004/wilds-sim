@@ -3,6 +3,7 @@
 // 사람마다 다른 것만 저장한다: 감정 호석, 아티아 무기, 한계돌파한 방어구.
 
 import type { GameIndex } from "./build.ts";
+import { possibleRarities } from "./talismanPool.ts";
 import type { OwnedTalisman } from "../data/talismans.ts";
 
 /** 속성·상태이상 종류 (MHDB specials.type 과 같은 이름) */
@@ -98,9 +99,25 @@ export function upsertProfile(store: ProfileStore, incoming: Profile, replaceId:
 /** 프로필 내용 검사. 오류가 있으면 문장으로 돌려준다 */
 export function profileProblems(p: Profile, ix: GameIndex): string[] {
   const problems: string[] = [];
+  const name = (id: number) => ix.skill.get(id)?.name.ko ?? `#${id}`;
+  let notInPool = 0;
   for (const t of p.talismans) {
-    for (const s of t.skills) if (!ix.skill.has(s.skillId)) problems.push(`호석에 모르는 스킬 #${s.skillId}`);
+    const label = `호석 R${t.rarity} ${t.skills.map((s) => `${name(s.skillId)} Lv${s.level}`).join(" / ") || "스킬 없음"}`;
+    const own: string[] = [];
+    if (!(t.rarity >= 1 && t.rarity <= 8)) own.push(`레어도 ${t.rarity}`);
+    for (const s of t.skills) {
+      const skill = ix.skill.get(s.skillId);
+      if (!skill) own.push(`모르는 스킬 #${s.skillId}`);
+      else if (!(s.level >= 1 && s.level <= skill.maxLevel)) own.push(`${skill.name.ko} 최대 Lv${skill.maxLevel}`);
+    }
+    if (new Set(t.skills.map((s) => s.skillId)).size !== t.skills.length) own.push("같은 스킬이 두 번");
+    if (t.skills.length > 3 || t.slots.length > 3) own.push("스킬·슬롯은 3개까지");
+    if (t.slots.some((x) => !(x.size >= 1 && x.size <= 3))) own.push("슬롯 크기는 1~3");
+    if (own.length) problems.push(`${label}: ${own.join(", ")}`);
+    else if (!possibleRarities(ix.pool, t).includes(t.rarity)) notInPool++;
   }
+  // 생성표와 다른 호석은 오류라기보다 입력 실수일 수 있어서 개수만 (호석 탭 "호석 정리"에서 목록을 볼 수 있음)
+  if (notInPool) problems.push(`감정 호석 생성표에 없는 조합(또는 레어도)의 호석 ${notInPool}개 — 입력 실수일 수 있어요`);
   for (const a of p.artian) {
     const w = ix.weapon.get(a.weaponId);
     if (!w || !(w.gogmaArtian || w.artianR8)) problems.push(`아티아 무기가 아닌 무기 #${a.weaponId}`);
