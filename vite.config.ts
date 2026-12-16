@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -8,4 +9,6 @@ export default defineConfig({
   server: { port: 5173 },
   // 탐색 Worker 는 HiGHS(WebAssembly) 를 불러오므로 ES 모듈로
   worker: { format: "es" },
+  // 탐색 테스트는 MIP 를 여러 번 풀어서, 느린 CI 에서도 넉넉하게
+  test: { testTimeout: 60_000 },
 });
