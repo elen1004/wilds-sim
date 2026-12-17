@@ -55,3 +55,13 @@
 3. `reframework\data\WildsSim\equip_dump.json` 이 생겨요. 이 파일로 구조를 해석해서 호석 내보내기에 무기·한계돌파를 더할 예정이에요.
    해석이 끝나면 덤프 스크립트는 지워도 돼요.
 
+
+## 장착 장비 덤프 (게임 실측, 2026-12-17)
+`reframework/autorun/WildsSimEquippedDump.lua` 를 같은 autorun 폴더에 넣는다. **읽기만 하고 장비·세이브 값은 바꾸지 않는다.**
+
+- 게임에서 **F9** (또는 REFramework 메뉴 "WildsSim Equipped Dump" → Dump) → `reframework/data/WildsSim/equipped.json`.
+  화면에는 아무것도 뜨지 않는다. REFramework 창에 키보드 초점이 있으면 F9 가 안 먹으니 게임 화면을 한 번 누르고 F9.
+- 내용: 장착 무기(상자 번호·이름·장식주)·무기 수치, 방어구 5부위, 호석, 발동 스킬(`skills`: `level` = 최대 레벨로 자른 값,
+  `pieces` = 자르기 전 합계 = 시리즈·그룹 스킬은 부위 수), `label`(메뉴에서 세트 이름 입력), 덤프 시각.
+- 개인 파일이라 저장소에 올리지 않는다.
+- 쓰는 법: 시뮬 세트를 게임 마이 세트("SIM-01" …)로 한 번 등록 → 마이 세트 불러오기 → F9 → 파일을 시뮬 기대 스킬과 대조.
