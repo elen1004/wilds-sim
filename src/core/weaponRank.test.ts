@@ -6,7 +6,7 @@ import { ARMOR_PARTS } from "../data/schema.ts";
 import type { OwnedTalisman } from "../data/talismans.ts";
 import { makeIndex, summarize } from "./build.ts";
 import type { DamageSettings, WeaponStats } from "./damage.ts";
-import { DEFAULT_MOTION, damageOfSummary, defaultDamageSettings, weaponStats } from "./damage.ts";
+import { DEFAULT_MOTION, damageOfSummary, defaultDamageSettings, elementRateOf, weaponStats } from "./damage.ts";
 import { loadSolver } from "./highs.ts";
 import type { OwnedArtian } from "./profile.ts";
 import { newArtian } from "./profile.ts";
@@ -64,13 +64,13 @@ const alone = (c: WeaponCandidate, base: WeaponRankInput, s: DamageSettings = se
   return search(si, solve).hits[0];
 };
 
-/** 손계산: 1타 = 물리 기댓값 × 모션값/100 × 물리 육질/100 + 속성 × 속성 육질/100 */
+/** 손계산: 1타 = 물리 기댓값 × 모션값/100 × 물리 육질/100 + 속성 × 속성 배율 × 속성 육질/100 */
 function byHand(w: WeaponStats, s: DamageSettings, r: { attack: number; affinity: number; critMul: number; sharpness: string | null; element: number }) {
   const raw: Record<string, number> = { red: 0.5, orange: 0.75, yellow: 1, green: 1.05, blue: 1.2, white: 1.32, purple: 1.39 };
   const ele: Record<string, number> = { red: 0.25, orange: 0.5, yellow: 0.75, green: 1, blue: 1.0625, white: 1.15, purple: 1.25 };
   const crit = r.affinity >= 0 ? 1 + (r.affinity / 100) * (r.critMul - 1) : 1 - (-r.affinity / 100) * 0.25;
   const efr = r.attack * raw[r.sharpness!] * crit;
-  return (efr * (s.motion ?? DEFAULT_MOTION[w.kind]) * s.rawHitzone) / 10000 + (r.element * ele[r.sharpness!] * s.elementHitzone) / 100;
+  return (efr * (s.motion ?? DEFAULT_MOTION[w.kind]) * s.rawHitzone) / 10000 + (r.element * ele[r.sharpness!] * elementRateOf(s, w.kind) * s.elementHitzone) / 100;
 }
 
 describe("무기 후보·지배·상한", () => {

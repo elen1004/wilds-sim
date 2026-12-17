@@ -5,7 +5,7 @@ import type { GameData } from "../data/schema.ts";
 import type { OwnedTalisman } from "../data/talismans.ts";
 import { makeIndex, summarize } from "./build.ts";
 import type { DamageSettings, WeaponStats } from "./damage.ts";
-import { CONDITIONS, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
+import { CONDITIONS, ELEMENT_PER_MOTION, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, elementRateOf, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
 import { loadSolver } from "./highs.ts";
 import type { SearchInput, Solver } from "./search.ts";
 import { checkHit, search } from "./search.ts";
@@ -58,6 +58,24 @@ describe("대미지 공식", () => {
     expect(b.attack).toBeCloseTo(308.24, 6); // + 도전자 20 + 역습 25
     expect(b.affinity).toBe(25); // + 도전자 15
     expect(b.element).toBeCloseTo(80.86, 2); // 44 × 1.2 × 1.15(전화위복) × 1.2(선전호응Ⅰ) + 6 + 2
+  });
+
+  it("기술별 속성 배율: 직접 넣으면 그 값, 비우면 무기종 데이터 × 모션값", () => {
+    // 랜스 찌르기 1 (모션값 26, 속성 배율 1.2) — SIM-03 수련장 로그의 속성 대미지와 같은 계산
+    const lance: WeaponStats = { ...plain, kind: "lance", attack: 220, affinity: 0, element: { type: "thunder", value: 44 } };
+    const stab = { ...exact, motion: 26, elementRate: 1.2, rawHitzone: 80, elementHitzone: 30, sharpness: "white" as const };
+    const r = damageFromLevels(di, lance, new Map(), stab);
+    expect(r.hit).toBeCloseTo(220 * 1.32 * 0.26 * 0.8 + 44 * 1.15 * 1.2 * 0.3, 6);
+    // 비우면: 랜스 2.49 × 모션값 26/100
+    expect(elementRateOf({ ...stab, elementRate: null }, "lance")).toBeCloseTo(2.49 * 0.26, 9);
+    // 예전 저장값(필드 없음)도 데이터 평균, 활·보우건은 데이터가 없어 1
+    const { elementRate: _, ...old } = defaultDamageSettings();
+    expect(elementRateOf(old, "great-sword")).toBeCloseTo(1.39 * 0.9, 9);
+    expect(elementRateOf(old, "bow")).toBe(1);
+    // 모션값 1당 속성: 쌍검이 가장 크고 대검이 가장 작다
+    const per = Object.values(ELEMENT_PER_MOTION);
+    expect(ELEMENT_PER_MOTION["dual-blades"]).toBe(Math.max(...per));
+    expect(ELEMENT_PER_MOTION["great-sword"]).toBe(Math.min(...per));
   });
 
   it("수련장 로그와 같음: SIM-02 해머, 세로 휘두르기 1 (2026-12-17 MHWilds Analytics)", () => {

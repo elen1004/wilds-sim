@@ -5,7 +5,8 @@
 //   물리 = (무기 공격력 × 배율들 + 더하기들) × 예리도 물리 보정 × 회심 기댓값
 //   회심 기댓값 = 회심률 ≥ 0 이면 1 + 회심률 × (회심 배율 − 1), 음수면 1 − |회심률| × 0.25
 //   속성 = (무기 속성값 × 배율 + 더하기) × 예리도 속성 보정   (속성은 회심을 타지 않는 것으로 봄)
-//   1타 대미지 = 물리 × 모션값/100 × 물리 육질/100 + 속성 × 속성 육질/100
+//   1타 대미지 = 물리 × 모션값/100 × 물리 육질/100 + 속성 × 기술별 속성 배율 × 속성 육질/100
+//   기술별 속성 배율 = 게임 기술 데이터의 _StatusAttrRate (랜스 찌르기 1.2 등). 평균 모션값에 맞춰 무기종별 평균을 쓴다
 // 조건부 스킬은 "가동률"(0~1)만큼 효과를 평균낸다 (예: 도전자 50% → 공격력 +20 × 0.5).
 // 확실한 수치를 못 구한 스킬(연격·회심격【속성】 등)은 계산에 넣지 않고 따로 알려 준다.
 
@@ -28,6 +29,23 @@ export const DEFAULT_MOTION: Record<WeaponKind, number> = {
   "great-sword": 90, "long-sword": 35, "sword-shield": 20, "dual-blades": 15, hammer: 45, "hunting-horn": 40,
   lance: 30, gunlance: 30, "switch-axe": 35, "charge-blade": 35, "insect-glaive": 25, bow: 15, "light-bowgun": 15, "heavy-bowgun": 20,
 };
+/**
+ * 무기종별 "모션값 1당 속성 배율" ×100 (게임 기술 데이터 Σ_StatusAttrRate ÷ Σ모션값, scripts/element-rate.ts, MHWS-in-json 5556cc2).
+ * 평균 속성 배율 = 이 값 × 평균 모션값/100. 쌍검처럼 약하게 여러 번 때리는 무기일수록 크다 = 속성이 유리하다.
+ * 활·보우건은 아직 못 셈 → 없으면 속성 배율 1.
+ */
+export const ELEMENT_PER_MOTION: Partial<Record<WeaponKind, number>> = {
+  "great-sword": 1.39, "sword-shield": 3.61, "dual-blades": 5.27, "long-sword": 3.37, hammer: 1.95, "hunting-horn": 2.28,
+  lance: 2.49, gunlance: 3.3, "switch-axe": 2.19, "charge-blade": 2.98, "insect-glaive": 3.82,
+};
+
+/** 평균 속성 배율. 직접 넣은 값 > 무기종 데이터 × 모션값 > 1 */
+export function elementRateOf(settings: DamageSettings, kind: WeaponKind): number {
+  if (settings.elementRate != null) return settings.elementRate;
+  const per = ELEMENT_PER_MOTION[kind];
+  return per === undefined ? 1 : (per * (settings.motion ?? DEFAULT_MOTION[kind])) / 100;
+}
+
 export const MELEE: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
   "great-sword", "long-sword", "sword-shield", "dual-blades", "hammer", "hunting-horn", "lance", "gunlance", "switch-axe", "charge-blade", "insect-glaive",
 ]);
@@ -68,6 +86,8 @@ export type DamageSettings = {
   elementHitzone: number;
   /** 평균 모션값. null 이면 무기종 기본값 */
   motion: number | null;
+  /** 평균 기술별 속성 배율. null 이면 무기종 데이터로 계산 (elementRateOf) */
+  elementRate?: number | null;
   /** "auto" = 무기 예리도 + 장인으로 닿는 가장 높은 색을 유지한다고 봄 */
   sharpness: "auto" | SharpColor;
   /** 힘의 부적 공격력 (실제값). 와일즈는 가지고만 있으면 항상 +6. 수련장 로그로 확인 (2026-12-17) */
@@ -83,6 +103,7 @@ export const defaultDamageSettings = (): DamageSettings => ({
   rawHitzone: 60,
   elementHitzone: 20,
   motion: null,
+  elementRate: null,
   sharpness: "auto",
   charmAttack: 6,
   mealAttack: 5,
@@ -298,7 +319,7 @@ export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<st
   const efr = attack * rawSharp * critFactor;
   const efe = element * elemSharp;
   const motion = settings.motion ?? DEFAULT_MOTION[w.kind];
-  const hit = (efr * motion * settings.rawHitzone) / 10000 + (efe * settings.elementHitzone) / 100;
+  const hit = (efr * motion * settings.rawHitzone) / 10000 + (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
   return { hit, efr, efe, attack, affinity, critMul: m.critMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
 }
 
