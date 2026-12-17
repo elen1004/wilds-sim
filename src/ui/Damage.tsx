@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import type { BuildSummary, GameIndex } from "../core/build.ts";
 import type { Condition, DamageResult, DamageSettings, SharpColor, WeaponStats } from "../core/damage.ts";
 import {
-  CONDITIONS, DEFAULT_MOTION, MELEE, SHARP_COLORS, SHARP_KO, alwaysOnSettings, damageOfSummary, defaultDamageSettings, displayFactor, uptimeOf, weaponStats,
+  CONDITIONS, DEFAULT_MOTION, MELEE, SHARP_COLORS, SHARP_KO, alwaysOnSettings, damageOfSummary, defaultDamageSettings, elementRateOf, displayFactor, uptimeOf, weaponStats,
 } from "../core/damage.ts";
 import type { Profile } from "../core/profile.ts";
 import { usePersistentState } from "./usePersistentState.ts";
@@ -153,7 +153,20 @@ export function DamageSettingsEditor({
               value={settings.motion ?? ""}
               onChange={(e) => edit({ motion: e.target.value === "" ? null : Number(e.target.value) || null })}
             />
-            <span className="muted"> 비우면 무기종 기본값{kind ? ` (${DEFAULT_MOTION[kind]})` : ""} — 물리와 속성의 비중을 정해요</span>
+            <span className="muted"> 비우면 무기종 기본값{kind ? ` (${DEFAULT_MOTION[kind]})` : ""}</span>
+          </label>
+          <label className="num-row">
+            평균 속성 배율{" "}
+            <input
+              type="number"
+              min={0}
+              max={5}
+              step={0.05}
+              placeholder={kind ? elementRateOf({ ...settings, elementRate: null }, kind).toFixed(2) : ""}
+              value={settings.elementRate ?? ""}
+              onChange={(e) => edit({ elementRate: e.target.value === "" ? null : Number(e.target.value) })}
+            />
+            <span className="muted"> 비우면 게임 기술 데이터의 "모션값 대비 속성 배율"로 맞춰요 (쌍검처럼 약하게 여러 번 때리는 무기일수록 속성 비중이 커요). 기술 하나를 계산하려면 모션값과 함께 그 기술의 배율(예: 랜스 찌르기 1.2)을 넣으세요</span>
           </label>
           <label className="num-row">
             예리도{" "}
