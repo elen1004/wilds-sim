@@ -123,7 +123,7 @@ export function DamageSettingsEditor({
         </>
       )}
       <button type="button" className="link small" onClick={() => setOpen((o) => !o)}>
-        {open ? "계산 가정 접기" : "계산 가정 바꾸기 (약점 비율·육질·모션값·예리도)"}
+        {open ? "계산 가정 접기" : "계산 가정 바꾸기 (약점 비율·육질·모션값·예리도·부적·식사)"}
       </button>
       {open && (
         <div className="assumptions small">
@@ -165,6 +165,14 @@ export function DamageSettingsEditor({
                 </option>
               ))}
             </select>
+          </label>
+          <label className="num-row">
+            힘의 부적 공격력 <input type="number" min={0} max={50} value={settings.charmAttack} onChange={(e) => edit({ charmAttack: Number(e.target.value) || 0 })} />
+            <span className="muted"> 가지고 있으면 항상 +6 (없으면 0)</span>
+          </label>
+          <label className="num-row">
+            식사 공격력 <input type="number" min={0} max={50} value={settings.mealAttack} onChange={(e) => edit({ mealAttack: Number(e.target.value) || 0 })} />
+            <span className="muted"> 식사 효과 (수련장 실측 +5, 안 먹으면 0)</span>
           </label>
           <h3>다른 조건</h3>
           {CONDITIONS.filter((c) => !active.includes(c.id)).map(slider)}
