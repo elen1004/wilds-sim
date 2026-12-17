@@ -282,6 +282,35 @@ end
 -- getEquipSets 는 8벌을 준다 (EQUIP_INDEX 순서로 보면 0 무기 … 6 호석, 7 보조 무기).
 -- 전체 목록에는 보조 무기 스킬도 섞이므로, 0~6 세트 스킬 레벨을 더한 값과 전체 목록 레벨 중 작은 값을 쓴다.
 -- (합이 최대 레벨을 넘으면 전체 목록 값 = 최대 레벨이 되므로 min 이 실제 장착 레벨과 같다)
+-- 스킬 최대 레벨: VariousDataManager._Setting._SkillData (행마다 _skillId(Skill_Fixed), _SkillLv). mh_analytics/gamedata.lua 와 같은 경로
+local max_level_cache = nil
+local function max_levels()
+    if max_level_cache then return max_level_cache end
+    local by_fixed = {}
+    local vdm = sdk.get_managed_singleton("app.VariousDataManager")
+    local tbl = field(field(vdm, "_Setting"), "_SkillData")
+    local get_num = method("app.user_data.SkillData", "getDataNum")
+    local get_at = method("app.user_data.SkillData", "getDataByIndex(System.Int32)")
+    if tbl and get_num and get_at then
+        local ok, n = pcall(get_num.call, get_num, tbl)
+        for i = 0, (ok and number(n) or 0) - 1 do
+            local rok, row = pcall(get_at.call, get_at, tbl, i)
+            if rok and row then
+                local f, lv = number(field(row, "_skillId")), number(field(row, "_SkillLv"))
+                if f and lv and lv > (by_fixed[f] or 0) then by_fixed[f] = lv end
+            end
+        end
+    end
+    max_level_cache = by_fixed
+    return by_fixed
+end
+
+local function max_level(id)
+    local f = fixed("app.HunterDef.Skill", id)
+    local m = max_levels()
+    return f and (m[f] or m[f + 4294967296] or m[f - 4294967296]) or nil
+end
+
 local RESERVE_SET = 7
 
 local function game_skills(probe, decos)
@@ -326,15 +355,21 @@ local function game_skills(probe, decos)
             if not best or #skills > #best then best, best_note = skills, note end
         end
     end
-    local equipped = {}
-    for _, s in ipairs(best or {}) do
-        local own = sum[s.id]
-        if own and own > 0 then
-            local lv = s.level and math.min(own, s.level) or own
-            -- pieces: 시리즈·그룹 스킬은 부위 수, 일반 스킬은 상한 적용 전 합계
-            equipped[#equipped + 1] = { id = s.id, level = lv, pieces = own, nameKo = s.nameKo, nameEn = s.nameEn }
+    -- 전체 목록은 무기 장식주 스킬을 빠뜨리거나 덜 셈(SIM-01: 슈퍼회심 없음, 공격 4) → 직접 합산하고 최대 레벨로 자른다.
+    -- pieces = 상한 적용 전 합계 (시리즈·그룹 스킬은 부위 수)
+    local equipped, capped_missing = {}, 0
+    for id, own in pairs(sum) do
+        if own > 0 then
+            local cap = max_level(id)
+            if not cap then capped_missing = capped_missing + 1 end
+            equipped[#equipped + 1] = {
+                id = id, level = cap and math.min(own, cap) or own, pieces = own, maxLevel = cap,
+                nameKo = skill_name(id, LANG_KO), nameEn = skill_name(id, LANG_EN),
+            }
         end
     end
+    table.sort(equipped, function(a, b) return a.id < b.id end)
+    probe[#probe + 1] = string.format("max level unknown: %d", capped_missing)
     return equipped, best or {}, best_note
 end
 
