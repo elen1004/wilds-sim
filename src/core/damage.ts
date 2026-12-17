@@ -70,6 +70,10 @@ export type DamageSettings = {
   motion: number | null;
   /** "auto" = 무기 예리도 + 장인으로 닿는 가장 높은 색을 유지한다고 봄 */
   sharpness: "auto" | SharpColor;
+  /** 힘의 부적 공격력 (실제값). 와일즈는 가지고만 있으면 항상 +6. 수련장 로그로 확인 (2026-12-17) */
+  charmAttack: number;
+  /** 식사 공격력 (실제값). 수련장 로그의 식사 효과 +5 */
+  mealAttack: number;
 };
 
 export const defaultDamageSettings = (): DamageSettings => ({
@@ -80,6 +84,8 @@ export const defaultDamageSettings = (): DamageSettings => ({
   elementHitzone: 20,
   motion: null,
   sharpness: "auto",
+  charmAttack: 6,
+  mealAttack: 5,
 });
 
 export const uptimeOf = (s: DamageSettings, c: Condition): number => s.uptime[c] ?? CONDITIONS.find((x) => x.id === c)!.uptime;
@@ -258,7 +264,8 @@ export type DamageResult = {
 
 /** levels: 게임 스킬 이름표 → 레벨 (시리즈·그룹 스킬은 발동 레벨) */
 export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<string, number>, settings: DamageSettings): DamageResult {
-  const m: Mods = { attackMul: 1, attackAdd: 0, affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0 };
+  // 공격력 = 무기 × 배율들(공격·주인의 혼 …) + 더하기들(스킬·힘의 부적·식사) — 수련장 로그에서 소수점까지 일치
+  const m: Mods = { attackMul: 1, attackAdd: (settings.charmAttack ?? 6) + (settings.mealAttack ?? 5), affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0 };
   const ctx: Ctx = { settings, kind: w.kind, element: w.element?.type ?? null, levels };
   const conditions: Condition[] = [];
   const notCounted: string[] = [];
@@ -355,4 +362,5 @@ export const alwaysOnSettings = (s: DamageSettings): DamageSettings => ({
   uptime: Object.fromEntries(CONDITIONS.map((c) => [c.id, 0])),
   weakPoint: 0,
   wound: 0,
+  mealAttack: 0,
 });

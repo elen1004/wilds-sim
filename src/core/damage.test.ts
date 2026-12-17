@@ -5,7 +5,7 @@ import type { GameData } from "../data/schema.ts";
 import type { OwnedTalisman } from "../data/talismans.ts";
 import { makeIndex, summarize } from "./build.ts";
 import type { DamageSettings, WeaponStats } from "./damage.ts";
-import { damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
+import { CONDITIONS, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
 import { loadSolver } from "./highs.ts";
 import type { SearchInput, Solver } from "./search.ts";
 import { checkHit, search } from "./search.ts";
@@ -30,9 +30,30 @@ const plain: WeaponStats = {
   sharpness: { red: 50, orange: 50, yellow: 50, green: 50, blue: 50, white: 50, purple: 0 },
   handicraft: [5],
 };
-const exact: DamageSettings = { ...defaultDamageSettings(), weakPoint: 1, wound: 0 };
+const exact: DamageSettings = { ...defaultDamageSettings(), weakPoint: 1, wound: 0, charmAttack: 0, mealAttack: 0 };
 
 describe("대미지 공식", () => {
+  it("수련장 로그와 같음: SIM-02 해머, 세로 휘두르기 1 (2026-12-17 MHWilds Analytics)", () => {
+    // 게임 로그: 무기 공격력 300.988, 하양 1.32, 육질 80 / 속성 30, 모션값 41, 비회심 142.4 · 회심 194.5
+    const hammer: WeaponStats = { ...plain, kind: "hammer", attack: 239, affinity: 0, element: { type: "dragon", value: 35 } };
+    const off = Object.fromEntries(CONDITIONS.map((c) => [c.id, 0]));
+    const s: DamageSettings = {
+      ...defaultDamageSettings(),
+      uptime: { ...off, fullHealth: 1, stamina: 1, guts: 1 },
+      weakPoint: 1, wound: 0, motion: 41, rawHitzone: 80, elementHitzone: 30, sharpness: "white",
+    };
+    const lv = levels({ 공격: 5, 슈퍼회심: 5, "약점 특효": 5, "완전 충전": 5, 혼신: 3, "힘의 해방": 4, 역습: 3, 도전자: 1, "주인의 혼": 1, "흑식룡의 힘": 2, "거극룡의 묵시록": 1 });
+    const r = damageFromLevels(di, hammer, lv, s);
+    // 239 × 1.04 × 1.05 + 9 + 20 + 힘의 부적 6 + 식사 5
+    expect(r.attack).toBeCloseTo(300.988, 3);
+    expect(r.affinity).toBe(60); // 혼신 30 + 약점 특효 30 (힘의 해방 발동 전)
+    expect(r.critMul).toBe(1.4);
+    const elem = r.efe * 0.3;
+    expect(elem).toBeCloseTo(12.1, 1);
+    expect(r.attack * 1.32 * 0.41 * 0.8 + elem).toBeCloseTo(142.4, 1);
+    expect(r.attack * 1.32 * 1.4 * 0.41 * 0.8 + elem).toBeCloseTo(194.5, 1);
+  });
+
   it("스킬 수치가 게임 데이터에서 온다", () => {
     expect(ix.skill.get(sid("공격"))!.params!.values[4]).toEqual([104, 9, 0, 0]);
     expect(ix.skill.get(sid("슈퍼회심"))!.params!.values[4][0]).toBe(140);
