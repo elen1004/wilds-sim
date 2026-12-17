@@ -61,9 +61,103 @@ export function screenOrder(items: Item[]): Item[] {
 
 const decoKey = (n: string) => n.replace(/\s/g, "");
 
+/** 장식주 이름의 【n】 = 크기 */
+export function decoSize(name: string): number | null {
+  const m = name.match(/【(\d)】/);
+  return m ? Number(m[1]) : null;
+}
+
+/** 슬롯 줄 앞 ①②③④ = 칸 크기 */
+export function slotSize(line: string): number {
+  const m = line.match(/[①②③④]/);
+  return m ? "①②③④".indexOf(m[0]) + 1 : 3;
+}
+
+/**
+ * 칸마다 끼울 장식주. 게임은 어느 칸에 끼웠는지 상관없으니, 이미 끼워진 것은 그 칸에 두고
+ * 나머지 목표 장식주만 큰 것부터 빈 칸(또는 바꿀 칸)에 넣는다.
+ */
+export function assignSlots(now: (string | null)[], want: (string | null)[], sizes: number[]): (string | null)[] {
+  const rest = want.filter((w): w is string => !!w).map(decoKey);
+  const names = new Map(want.filter((w): w is string => !!w).map((w) => [decoKey(w), w]));
+  const target: (string | null)[] = now.map((x) => {
+    const i = x ? rest.indexOf(decoKey(x)) : -1;
+    if (i < 0) return undefined as unknown as null;
+    rest.splice(i, 1);
+    return x;
+  });
+  rest.sort((a, b) => (decoSize(b) ?? 0) - (decoSize(a) ?? 0));
+  const open = target.map((t, s) => (t === undefined ? s : -1)).filter((s) => s >= 0);
+  for (const r of rest) {
+    // 들어가는 칸 중 가장 작은 칸
+    const fit = open.filter((s) => (sizes[s] ?? 3) >= (decoSize(r) ?? 1)).sort((a, b) => (sizes[a] ?? 3) - (sizes[b] ?? 3))[0];
+    if (fit === undefined) continue;
+    target[fit] = names.get(r) ?? r;
+    open.splice(open.indexOf(fit), 1);
+  }
+  return target.map((t) => (t === undefined ? null : t));
+}
+
+/** 장식주 편집 화면에서 부위 순서 (부위마다 3줄): 무기 0, 보조 무기 1, 머리 2 … 다리 6, 호석 7 */
+const EDIT_PART: Record<string, number> = { head: 2, chest: 3, arms: 4, waist: 5, legs: 6 };
+export function editPart(it: Item): number {
+  if (it.kind === "weapon") return 0;
+  if (it.kind === "talisman") return 7;
+  return EDIT_PART[it.part ?? ""] ?? 8;
+}
+
+/** 스킬 거르기 목록(한 페이지 16줄)에서 위치 → "2페이지 15번째" */
+export function listPos(list: string[], name: string): string | null {
+  const i = list.indexOf(name);
+  return i < 0 ? null : `${Math.floor(i / 16) + 1}페이지 ${(i % 16) + 1}번째`;
+}
+
+/** 게임 데이터에서 뽑은 화면 목록 정보 (public/data/wilds-data.json) */
+export type GameInfo = {
+  deco: Map<string, { kind: "weapon" | "armor"; size: number }>;
+  skillOfDeco: Map<string, string>;
+  /** 무기 장식주 거르기 스킬 목록 = 무기 장식주에 붙은 스킬, 가나다순 (2026-12-17 화면 1·2페이지와 일치) */
+  weaponSkills: string[];
+  /** 방어구 장식주 거르기 스킬 목록 */
+  armorSkills: string[];
+  /** 호석 거르기 스킬 목록 = 감정 호석에 붙을 수 있는 스킬, 가나다순 (화면 1·2페이지와 일치) */
+  talismanSkills: string[];
+};
+
+type GameData = {
+  skills: { id: number; name: { ko: string } }[];
+  decorations: { name: { ko: string }; kind: "weapon" | "armor"; slot: number; skills: { skillId: number; level: number }[] }[];
+  talismanPool: { groups: { skills: { skillId: number }[] }[] };
+};
+
+export function gameInfo(data: GameData): GameInfo {
+  const skillName = new Map(data.skills.map((s) => [s.id, s.name.ko]));
+  const deco = new Map<string, { kind: "weapon" | "armor"; size: number }>();
+  const skillOfDeco = new Map<string, string>();
+  const weapon = new Set<string>();
+  const armor = new Set<string>();
+  for (const d of data.decorations) {
+    deco.set(decoKey(d.name.ko), { kind: d.kind, size: d.slot });
+    // 여러 스킬이 붙은 장식주는 첫 스킬로 거른다
+    const first = skillName.get(d.skills[0]?.skillId);
+    if (first) skillOfDeco.set(decoKey(d.name.ko), first);
+    for (const s of d.skills) {
+      const n = skillName.get(s.skillId);
+      if (n) (d.kind === "weapon" ? weapon : armor).add(n);
+    }
+  }
+  const tal = new Set<string>();
+  for (const g of data.talismanPool.groups) for (const s of g.skills) {
+    const n = skillName.get(s.skillId);
+    if (n) tal.add(n);
+  }
+  const sorted = (x: Set<string>) => [...x].sort();
+  return { deco, skillOfDeco, weaponSkills: sorted(weapon), armorSkills: sorted(armor), talismanSkills: sorted(tal) };
+}
+
 type Plan = { lines: string[]; warnings: string[] };
 
-export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo[] = []): Plan {
+export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo[] = [], game?: GameInfo): Plan {
   const sheet = build.sheet;
   const lines: string[] = [];
   const warnings: string[] = [];
@@ -74,7 +168,7 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
     decoById.set(d.id, d);
   }
   const decoName = (id: number) => decoById.get(id)?.nameKo ?? `장식주 #${id}`;
-  const chosen: { label: string; item: Item; want: (string | null)[] }[] = [];
+  const chosen: { label: string; item: Item; want: (string | null)[]; sizes: number[] }[] = [];
   const equippedNow = new Map<number, number>();
   for (const it of box.items) if (it.equipped !== undefined) equippedNow.set(it.box, it.equipped);
 
@@ -123,7 +217,7 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
       const stats = a ? ` (공격 ${a.attack} · 회심 ${a.affinity}%${a.element ? ` · ${a.element}` : ""})` : "";
       lines.push(`- 메인 무기 칸 → 무기종 **${sheet.weapon.kind}** → **${pos.text}**: ${name}${stats}${equippedNow.get(it.box) === 0 ? " ← 지금 장착 중" : ""}`);
       if (cands.length > 1) lines.push(`  - 같은 이름 ${cands.length}개 중 장식주가 가장 많이 맞는 것. 오른쪽 세부 정보에서 수치를 확인하세요.`);
-      chosen.push({ label: `무기 ${name}`, item: it, want });
+      chosen.push({ label: `무기 ${name}`, item: it, want, sizes: sheet.weapon.slots.map(slotSize) });
     }
     lines.push("");
   }
@@ -149,7 +243,7 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
     const pos = position(list.indexOf(it));
     const now = equippedNow.get(it.box);
     lines.push(`- ${a.part} → **${pos.text}**: ${a.name}${a.transcended ? " (한계돌파)" : ""}${now !== undefined && EQUIP_SLOT_KO[now] === a.part ? " ← 지금 장착 중" : ""}${cands.length > 1 ? ` (같은 이름 ${cands.length}개)` : ""}`);
-    chosen.push({ label: `${a.part} ${a.name}`, item: it, want });
+    chosen.push({ label: `${a.part} ${a.name}`, item: it, want, sizes: a.slots.map(slotSize) });
   }
   lines.push("");
 
@@ -167,77 +261,113 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
       const owners = (id: number) => box.items.filter((i) => i.kind === "talisman" && i.skills?.some((s) => s.id === id)).length;
       const rare = [...(it.skills ?? [])].map((s) => ({ ...s, n: owners(s.id) })).sort((x, y) => x.n - y.n)[0];
       lines.push(`- 감정 호석 R${t.rarity} **${skills}**${equippedNow.get(it.box) === 6 ? " ← 지금 장착 중" : ""}`);
-      if (rare) lines.push(`  - 찾는 법: X → 장비 스킬 → **${rare.nameKo}** 로 정렬 (이 스킬 호석 ${rare.n}개가 앞에 모임)`);
-      chosen.push({ label: "호석", item: it, want: t.slots.map(slotDeco) });
+      if (rare) {
+        const pos = rare.nameKo && game ? listPos(game.talismanSkills, rare.nameKo) : null;
+        // 거른 뒤 순서는 희귀도 높은 것 → 상자 번호 순으로 보임 (2026-12-17 도전자로 확인, 고정 호석이 끼면 한 칸 밀릴 수 있음)
+        const same = box.items
+          .filter((i) => i.kind === "talisman" && i.skills?.some((s) => s.id === rare.id))
+          .sort((a, b) => (b.rarity ?? 0) - (a.rarity ?? 0) || a.box - b.box);
+        const at = same.findIndex((i) => i.box === it.box);
+        lines.push(`  - 찾는 법: X → 장비 스킬 → **${rare.nameKo}**${pos ? ` (${pos})` : ""} 로 거르기 (이 스킬 호석 ${rare.n}개가 앞에 모임)`);
+        if (at >= 0) lines.push(`  - 거른 뒤 **${position(at).text}** 근처 (한두 칸 밀릴 수 있으니 오른쪽 세부 정보의 스킬로 확인)`);
+      }
+      chosen.push({ label: "호석", item: it, want: t.slots.map(slotDeco), sizes: t.slots.map(slotSize) });
     }
   } else if (t) {
     lines.push(`- 제작 호석 **${t.name}**`);
   }
   lines.push("");
 
-  // 장식주: 고른 장비의 지금 장식주와 목표를 비교하고, 모자라는 것은 남는 재고 → 다른 장비 순으로 가져온다
+  // 장식주: 칸마다 지금 것과 목표를 비교해 "편집 화면 몇 번째 줄 → 목록 어디" 로 안내한다.
+  // 모자라는 것은 남는 재고 → 다른 장비 순으로 가져온다. 안내 순서(화면 위→아래)대로 재고 수를 따라간다.
   lines.push("## 4. 장식주", "");
+  lines.push("장비 변경 목록에서 아무 부위에 올리고 → 방향키 오른쪽 = 장식주 편집 화면. 줄 번호는 맨 위부터 셉니다 (무기 1~3, 보조 무기 4~6, 머리 7~9, 몸통 10~12, 팔 13~15, 허리 16~18, 다리 19~21, 호석 22~24 — 빈 칸도 한 줄).", "");
   const free = new Map<number, number>();
   for (const d of box.decorations) free.set(d.id, d.free);
   const chosenBoxes = new Set(chosen.map((c) => c.item.box));
-  // 고른 장비에서 빠지는 장식주는 재고로 돌아온다
-  const changes: { label: string; now: string[]; want: string[]; add: string[] }[] = [];
-  for (const c of chosen) {
-    const now = c.item.decorations.filter((d) => d >= 0).map(decoName);
-    const want = c.want.filter((w): w is string => !!w);
-    const rest = [...now.map(decoKey)];
-    const add: string[] = [];
-    for (const w of want) {
-      const i = rest.indexOf(decoKey(w));
-      if (i >= 0) rest.splice(i, 1);
-      else add.push(w);
-    }
-    for (const r of rest) {
-      const d = decoByName.get(r);
-      if (d) free.set(d.id, (free.get(d.id) ?? 0) + 1);
-    }
-    changes.push({ label: c.label, now, want, add });
-  }
   const donors = (id: number) =>
     box.items
       .filter((i) => !chosenBoxes.has(i.box) && i.decorations.includes(id))
       .sort((a, b) => (a.equipped !== undefined ? 1 : 0) - (b.equipped !== undefined ? 1 : 0) || a.box - b.box);
   const taken = new Map<number, number>();
+  let filterNow: string | null = null; // 무기 장식주 목록은 칸을 옮겨도 거르기가 유지된다
   let allSame = true;
-  for (const ch of changes) {
-    if (!ch.add.length && ch.now.length === ch.want.length) {
-      lines.push(`- ${ch.label}: 그대로 (${ch.want.join(", ") || "없음"})`);
+  const ordered = [...chosen].sort((a, b) => editPart(a.item) - editPart(b.item));
+  for (const c of ordered) {
+    const partIx = editPart(c.item);
+    const n = Math.max(c.want.length, c.item.decorations.length);
+    const nowAt = (s: number) => ((c.item.decorations[s] ?? -1) >= 0 ? decoName(c.item.decorations[s]) : null);
+    const target = assignSlots(Array.from({ length: n }, (_, s) => nowAt(s)), c.want, c.sizes);
+    const steps: string[] = [];
+    for (let s = 0; s < n; s++) {
+      const now = nowAt(s);
+      const want = target[s];
+      if (decoKey(now ?? "") === decoKey(want ?? "")) continue;
+      const row = partIx * 3 + s + 1;
+      const head = `${row}번째 줄 (${s + 1}번 칸): ${now ?? "빈 칸"} → `;
+      if (!want) {
+        steps.push(`${head}목표엔 없음 (그대로 둬도 되고, X로 해제)`);
+        continue;
+      }
+      const d = decoByName.get(decoKey(want));
+      if (!d) {
+        warnings.push(`장식주 ${want}: 가진 게 없음`);
+        steps.push(`${head}**${want}** — 가진 게 없어요`);
+        continue;
+      }
+      const info = game?.deco.get(decoKey(want));
+      const slotSize = decoSize(want) ?? 3;
+      const f = free.get(d.id) ?? 0;
+      let where: string;
+      let filterText = "";
+      if (info?.kind === "weapon" || (!info && partIx === 0)) {
+        const skill = game?.skillOfDeco.get(decoKey(want)) ?? null;
+        const pos = skill && game ? listPos(game.weaponSkills, skill) : null;
+        filterText = skill === filterNow ? `거르기 **${skill}** 그대로` : skill ? `X → 장비 스킬 → **${skill}**${pos ? ` (${pos})` : ""}` : "X → 장비 스킬로 거르기";
+        filterNow = skill;
+        where = `${filterText} → "숫자만 있는" ${want} 줄`;
+      } else {
+        // 방어구 장식주 목록 (정렬 "기본") = 칸 크기 이하 장식주를 큰 것 → 게임 정렬 번호 순, 남는 재고가 있는 것만
+        const slot = c.sizes[s] ?? slotSize;
+        const list = box.decorations
+          .filter((x) => x.nameKo && (free.get(x.id) ?? 0) > 0 && game?.deco.get(decoKey(x.nameKo))?.kind === "armor" && (decoSize(x.nameKo) ?? 9) <= slot)
+          .sort((a, b) => (decoSize(b.nameKo!) ?? 0) - (decoSize(a.nameKo!) ?? 0) || (a.sortId ?? 1e9) - (b.sortId ?? 1e9));
+        const i = list.findIndex((x) => x.id === d.id);
+        const skill = game?.skillOfDeco.get(decoKey(want));
+        where =
+          i >= 0 && game
+            ? `목록(정렬 기본) **${Math.floor(i / 12) + 1}페이지 ${(i % 12) + 1}번째** 줄${i >= 12 && skill ? ` (또는 X → 장비 스킬 → ${skill}${listPos(game.armorSkills, skill) ? ` (${listPos(game.armorSkills, skill)})` : ""} → 맨 위 줄)` : ""}`
+            : `"숫자만 있는" ${want} 줄`;
+      }
+      if (f > 0) {
+        free.set(d.id, f - 1);
+        steps.push(`${head}**${want}**: ${where}`);
+      } else {
+        const used = taken.get(d.id) ?? 0;
+        const donor = donors(d.id)[used];
+        taken.set(d.id, used + 1);
+        if (!donor) {
+          warnings.push(`장식주 ${want}: 재고도 다른 장비에도 없음`);
+          steps.push(`${head}**${want}** — 재고가 없고 빼 올 장비도 없어요`);
+        } else {
+          const from = donor.kind === "armor" ? `${PART_KO[donor.part!] ?? ""} ${donor.nameKo}` : donor.kind === "talisman" ? "호석" : `${donor.nameKo}`;
+          const filter = filterText ? `${filterText} → ` : `X → 장비 스킬 → ${game?.skillOfDeco.get(decoKey(want)) ?? "스킬"} 로 거른 뒤 `;
+          steps.push(`${head}**${want}**: ${filter}"장착 중인 장비: ${from}" 줄에서 빼 오기 (줄에 올리면 화면 아래에 장비 이름이 나와요)${donor.equipped !== undefined ? " — 지금 장착 중인 장비라 주의" : ""}`);
+        }
+      }
+      if (now) {
+        const old = decoByName.get(decoKey(now));
+        if (old) free.set(old.id, (free.get(old.id) ?? 0) + 1);
+      }
+    }
+    if (!steps.length) {
+      lines.push(`- ${c.label}: 그대로`);
       continue;
     }
     allSame = false;
-    lines.push(`- **${ch.label}**: 지금 [${ch.now.join(", ") || "없음"}] → 목표 [${ch.want.join(", ")}]`);
-    for (const w of ch.add) {
-      const d = decoByName.get(decoKey(w));
-      if (!d) {
-        warnings.push(`장식주 ${w}: 가진 게 없음`);
-        lines.push(`  - ${w}: 가진 게 없어요`);
-        continue;
-      }
-      const f = free.get(d.id) ?? 0;
-      if (f > 0) {
-        free.set(d.id, f - 1);
-        lines.push(`  - ${w}: 남는 재고에서 (목록 맨 위 "숫자만 있는" 줄)`);
-        continue;
-      }
-      const used = taken.get(d.id) ?? 0;
-      const donor = donors(d.id)[used];
-      taken.set(d.id, used + 1);
-      if (!donor) {
-        warnings.push(`장식주 ${w}: 재고도 다른 장비에도 없음`);
-        lines.push(`  - ${w}: 재고가 없고 빼 올 장비도 없어요`);
-      } else {
-        const where = donor.kind === "armor" ? `${PART_KO[donor.part!] ?? ""} ${donor.nameKo}` : donor.kind === "talisman" ? "호석" : `${donor.nameKo}`;
-        lines.push(`  - ${w}: **"장착 중인 장비: ${where}"** 줄에서 빼 오기${donor.equipped !== undefined ? " (지금 장착 중인 장비라 주의)" : ""}`);
-      }
-    }
+    lines.push(`- **${c.label}**`, ...steps.map((x) => `  - ${x}`));
   }
   if (allSame) lines.push("", "장식주는 모두 이미 맞게 끼워져 있어요.");
-  lines.push("", "장식주 화면에서 X → 장비 스킬 → 스킬 이름으로 거르면 빨리 찾아요.");
   if (warnings.length) lines.push("", "## 확인할 것", "", ...warnings.map((w) => `- ${w}`));
   return { lines, warnings };
 }
@@ -253,5 +383,6 @@ if (import.meta.main) {
   const artian = talismansPath && talismansPath !== "-" ? ((JSON.parse(readFileSync(talismansPath, "utf8")) as { artian?: ArtianInfo[] }).artian ?? []) : [];
   const list = wanted ? builds.builds.filter((b) => b.name === wanted) : builds.builds.filter((b) => b.current).concat(builds.builds.filter((b) => !b.current)).slice(0, 1);
   if (!list.length) throw new Error(`세팅 "${wanted}" 없음`);
-  for (const b of list) console.log(makeGuide(b, box, artian).lines.join("\n"));
+  const data = JSON.parse(readFileSync(new URL("../public/data/wilds-data.json", import.meta.url), "utf8")) as GameData;
+  for (const b of list) console.log(makeGuide(b, box, artian, gameInfo(data)).lines.join("\n"));
 }
