@@ -1,6 +1,7 @@
 // 저장한 세팅 패널 (빌더 오른쪽): 지금 장비 저장, 즐겨찾기, 불러오기·덮어쓰기·이름 바꾸기·지우기
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { ChangeEvent } from "react";
 import type { Build, GameIndex } from "../core/build.ts";
 import { summarize } from "../core/build.ts";
 import { damageOfSummary } from "../core/damage.ts";
@@ -9,7 +10,11 @@ import type { SavedBuild } from "../core/savedBuilds.ts";
 import {
   SAVED_NAME_MAX, addSaved, overwriteSaved, removeSaved, renameSaved, repairSaved, sameBuild, savedForProfile, toggleFavorite,
 } from "../core/savedBuilds.ts";
+import type { ExportedBuild } from "../core/buildExport.ts";
+import { buildsFromFile, buildsToFile, describeBuild, exportFileName, mergeImported, sheetToText } from "../core/buildExport.ts";
+import type { DamageSettings } from "../core/damage.ts";
 import { applyProfile } from "./Builder.tsx";
+import { canPickFolder, downloadText, forgetFolder, pickFolder, savedFolder, writeToFolder } from "./exportFolder.ts";
 import { resolveWeapon, useDamageSettings } from "./Damage.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
 
@@ -31,10 +36,28 @@ export function useSavedBuilds(ix: GameIndex) {
     rename: (id: string, name: string) => set((l) => renameSaved(l, id, name)),
     toggleFavorite: (id: string) => set((l) => toggleFavorite(l, id)),
     remove: (id: string) => set((l) => removeSaved(l, id)),
+    /** 내보낸 파일의 세팅을 더한다. 같은 장비는 건너뛴다 */
+    importMany: (profileId: string, incoming: Parameters<typeof mergeImported>[2]) => {
+      const res = mergeImported(list, profileId, incoming, ix);
+      setRaw(res.list);
+      return res;
+    },
   };
 }
 
 const SHOW_FIRST = 4;
+
+/** 내보낼 세팅 하나 (아티아·한계돌파를 반영한 장비표 + 다시 불러올 원래 값) */
+function exportOne(
+  ix: GameIndex, profile: Profile, settings: DamageSettings, build: Build,
+  meta: Omit<ExportedBuild, "sheet" | "build">,
+): ExportedBuild {
+  const eff = applyProfile(build, profile);
+  const summary = summarize(eff, ix);
+  const w = resolveWeapon(ix, eff.weaponId, eff.artianUid, profile);
+  const damage = "stats" in w ? damageOfSummary(ix, summary, w.stats, settings) : null;
+  return { ...meta, sheet: describeBuild(eff, ix, profile, damage, summary), build: structuredClone(build) };
+}
 
 function when(iso: string) {
   const d = new Date(iso);
@@ -52,6 +75,13 @@ export function SavedBuildsPanel({
   const [lastLoaded, setLastLoaded] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [copyText, setCopyText] = useState<string | null>(null);
+
+  useEffect(() => {
+    savedFolder().then((d) => setFolder(d?.name ?? null));
+  }, []);
 
   const mine = useMemo(() => savedForProfile(api.list, profile.id), [api.list, profile.id]);
   const shown = useMemo(() => (favoritesOnly ? mine.filter((s) => s.favorite) : mine), [mine, favoritesOnly]);
@@ -81,6 +111,76 @@ export function SavedBuildsPanel({
   const say = (text: string) => {
     setFlash(text);
     setTimeout(() => setFlash((f) => (f === text ? null : f)), 2500);
+  };
+
+  const exportFile = async () => {
+    setExportMsg(null);
+    const now = new Date();
+    const builds: ExportedBuild[] = [];
+    if (!empty && !current) builds.push(exportOne(ix, profile, damageSettings, build, { name: "지금 빌더 장비 (저장 안 함)", favorite: false, current: true }));
+    for (const s of mine) {
+      builds.push(exportOne(ix, profile, damageSettings, s.build, {
+        name: s.name, favorite: s.favorite, ...(current?.id === s.id ? { current: true } : {}),
+        savedAt: s.savedAt, ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
+      }));
+    }
+    if (!builds.length) {
+      setExportMsg("내보낼 세팅이 없어요. 장비를 맞추거나 세팅을 저장해 주세요.");
+      return;
+    }
+    const name = exportFileName(now);
+    const text = buildsToFile(profile.name, builds, now);
+    const dir = await savedFolder();
+    if (dir) {
+      try {
+        await writeToFolder(dir, name, text);
+        setExportMsg(`"${dir.name}" 폴더에 ${name} 저장했어요 (세팅 ${builds.length}개).`);
+        return;
+      } catch (e) {
+        setExportMsg(`폴더에 저장하지 못해서 내려받기로 저장해요: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    downloadText(name, text);
+    if (!dir) setExportMsg(`${name} 내려받았어요 (세팅 ${builds.length}개).`);
+  };
+
+  const chooseFolder = async () => {
+    setExportMsg(null);
+    try {
+      const dir = await pickFolder();
+      if (dir) {
+        setFolder(dir.name);
+        setExportMsg(`앞으로 "${dir.name}" 폴더에 바로 저장해요.`);
+      }
+    } catch (e) {
+      setExportMsg(`이 폴더는 고를 수 없어요 (${e instanceof Error ? e.message : String(e)}). 문서 폴더 안에 새 폴더를 만들어 골라 보세요.`);
+    }
+  };
+
+  const copyCurrent = async () => {
+    setExportMsg(null);
+    setCopyText(null);
+    const one = exportOne(ix, profile, damageSettings, build, { name: current?.name ?? "지금 장비", favorite: false });
+    const text = sheetToText(one.name, one.sheet);
+    try {
+      await navigator.clipboard.writeText(text);
+      setExportMsg("지금 장비를 글로 복사했어요. 채팅에 붙여 넣으면 돼요.");
+    } catch {
+      setCopyText(text);
+    }
+  };
+
+  const importFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const { builds } = buildsFromFile(await file.text());
+      const res = api.importMany(profile.id, builds);
+      setExportMsg(`세팅 ${res.added}개를 "${profile.name}"에 더했어요${res.skipped ? ` (이미 있는 ${res.skipped}개는 건너뜀)` : ""}.`);
+    } catch (err) {
+      setExportMsg(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const save = () => {
@@ -230,6 +330,48 @@ export function SavedBuildsPanel({
           {showAll ? "접기" : `${shown.length - SHOW_FIRST}개 더 보기`}
         </button>
       )}
+
+      <div className="saved-export">
+        <div className="saved-export-row">
+          <button type="button" className="ghost" onClick={exportFile} disabled={empty && mine.length === 0}>
+            파일로 내보내기
+          </button>
+          <button type="button" className="ghost" onClick={copyCurrent} disabled={empty}>
+            지금 장비 글로 복사
+          </button>
+          <label className="link small">
+            파일에서 불러오기
+            <input type="file" accept=".json,application/json" onChange={importFile} hidden />
+          </label>
+        </div>
+        {canPickFolder() && (
+          <p className="muted small">
+            {folder ? (
+              <>
+                저장 폴더: <strong>{folder}</strong>{" "}
+                <button type="button" className="link small" onClick={chooseFolder}>바꾸기</button>{" "}
+                <button
+                  type="button"
+                  className="link small"
+                  onClick={async () => {
+                    await forgetFolder();
+                    setFolder(null);
+                  }}
+                >
+                  내려받기로
+                </button>
+              </>
+            ) : (
+              <>
+                지금은 다운로드 폴더로 내려받아요.{" "}
+                <button type="button" className="link small" onClick={chooseFolder}>저장 폴더 고르기</button>
+              </>
+            )}
+          </p>
+        )}
+        {exportMsg && <p className="saved-flash small">{exportMsg}</p>}
+        {copyText && <textarea className="saved-copy" readOnly rows={8} value={copyText} onFocus={(e) => e.target.select()} />}
+      </div>
     </section>
   );
 }

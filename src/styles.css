@@ -246,6 +246,11 @@ progress { width: 100%; }
 .saved-save { display: flex; gap: 6px; }
 .saved-save input { flex: 1; }
 .saved-flash { color: var(--accent); margin: 6px 0 0; }
+.saved-export { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+.saved-export-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.saved-export-row label { cursor: pointer; }
+.saved-export p { margin: 6px 0 0; }
+.saved-copy { width: 100%; margin-top: 6px; font: inherit; font-size: 12px; }
 .saved-list { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; }
 .saved-list li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .saved-list li.current .saved-name { color: var(--accent); }
