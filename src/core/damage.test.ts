@@ -43,6 +43,23 @@ describe("대미지 공식", () => {
     expect(r2.affinity).toBe(15);
   });
 
+  it("수련장 로그와 같음: SIM-03 랜스, 스킬 없이 / 다 켜고 (2026-12-17)", () => {
+    // 게임 로그: 공격력 263.24 → 308.24, 회심률 10 → 25, 속성 58.8 → 80.86
+    const lance: WeaponStats = { ...plain, kind: "lance", attack: 220, affinity: 10, element: { type: "thunder", value: 44 } };
+    const off = Object.fromEntries(CONDITIONS.map((c) => [c.id, 0]));
+    const lv = levels({ 공격: 5, 도전자: 5, 역습: 3, "번개속성 공격 강화": 3, 전화위복: 3, "완전 충전": 1, "주인의 혼": 1, "거극룡의 묵시록": 1 });
+    const base: DamageSettings = { ...defaultDamageSettings(), uptime: { ...off, fullHealth: 1, guts: 1 }, weakPoint: 0, wound: 0 };
+    const a = damageFromLevels(di, lance, lv, base);
+    expect(a.attack).toBeCloseTo(263.24, 6); // 220 × 1.04 × 1.05 + 9 + 3 + 부적 6 + 식사 5
+    expect(a.affinity).toBe(10);
+    expect(a.element).toBeCloseTo(58.8, 6); // 44 × 1.2 + 6
+    const all = { ...base, uptime: { ...base.uptime, enraged: 1, counter: 1, coalescence: 1 } };
+    const b = damageFromLevels(di, lance, lv, all);
+    expect(b.attack).toBeCloseTo(308.24, 6); // + 도전자 20 + 역습 25
+    expect(b.affinity).toBe(25); // + 도전자 15
+    expect(b.element).toBeCloseTo(80.86, 2); // 44 × 1.2 × 1.15(전화위복) × 1.2(선전호응Ⅰ) + 6 + 2
+  });
+
   it("수련장 로그와 같음: SIM-02 해머, 세로 휘두르기 1 (2026-12-17 MHWilds Analytics)", () => {
     // 게임 로그: 무기 공격력 300.988, 하양 1.32, 육질 80 / 속성 30, 모션값 41, 비회심 142.4 · 회심 194.5
     const hammer: WeaponStats = { ...plain, kind: "hammer", attack: 239, affinity: 0, element: { type: "dragon", value: 35 } };
