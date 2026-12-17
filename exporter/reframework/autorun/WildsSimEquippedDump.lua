@@ -182,6 +182,29 @@ end
 -- 장착 장비 (save._Equip._EquipIndex.Index: 0 무기, 1~5 머리·몸·팔·허리·다리, 6 호석 → 장비 상자 칸)
 ------------------------------------------------------------------------
 
+-- 장식주 번호 → 스킬 [{id, level}] (mh_analytics 와 같은 방법: AccessoryUtil.getAllAccessoryWorks 의
+-- _AccessoryWork.ID 와 _AccessoryActiveSkill, 레벨은 get_SkillLv)
+local deco_skill_cache = nil
+local function deco_skill_map()
+    if deco_skill_cache then return deco_skill_cache end
+    local map = {}
+    for _, info in ipairs(list_items(call("app.AccessoryUtil", "getAllAccessoryWorks"))) do
+        local id = number(field(field(info, "_AccessoryWork"), "ID"))
+        if id then
+            local skills = {}
+            for _, si in ipairs(list_items(field(info, "_AccessoryActiveSkill"))) do
+                local sid = number(field(si, "_Skill"))
+                local ok, lv = pcall(function() return si:call("get_SkillLv") end)
+                lv = ok and number(lv) or nil
+                if sid and sid > 0 and lv and lv > 0 then skills[#skills + 1] = { id = sid, level = lv } end
+            end
+            map[id] = skills
+        end
+    end
+    deco_skill_cache = map
+    return map
+end
+
 local PART_NAMES = { "head", "chest", "arms", "waist", "legs" }
 local RARITY_BY_TYPE = { [189] = 5, [190] = 6, [191] = 7, [192] = 8 }
 
@@ -196,6 +219,7 @@ local function decorations(work)
                 id = id,
                 fixed = fixed("app.EquipDef.ACCESSORY_ID", id),
                 nameKo = text(call("app.EquipDef", "Name(app.EquipDef.ACCESSORY_ID)", id), LANG_KO),
+                skills = deco_skill_map()[id],
             }
         else
             out[#out + 1] = { slot = i + 1, id = nil }
@@ -260,7 +284,7 @@ end
 -- (합이 최대 레벨을 넘으면 전체 목록 값 = 최대 레벨이 되므로 min 이 실제 장착 레벨과 같다)
 local RESERVE_SET = 7
 
-local function game_skills(probe)
+local function game_skills(probe, decos)
     local sets, err = call("app.EquipUtil", "getEquipSets(System.Int32)", PLAYER)
     local set_items = list_items(sets)
     probe[#probe + 1] = string.format("getEquipSets(%d): %d sets%s", PLAYER, #set_items, err and (" err=" .. err) or "")
@@ -280,6 +304,16 @@ local function game_skills(probe)
         probe[#probe + 1] = string.format("set[%d] attack=%s: %s", i - 1,
             tostring(number(call("app.WeaponUtil", "getAttack(app.EquipDef.EquipSet)", set))), table.concat(parts, " / "))
     end
+    -- 세트별 목록에는 장비 자체 스킬만 나오므로 장착 장비(보조 무기 제외)의 장식주 스킬을 더한다
+    local deco_missing = 0
+    for _, d in ipairs(decos or {}) do
+        if d.skills then
+            for _, sk in ipairs(d.skills) do sum[sk.id] = (sum[sk.id] or 0) + sk.level end
+        else
+            deco_missing = deco_missing + 1
+        end
+    end
+    probe[#probe + 1] = string.format("decorations: %d, skills unknown: %d", #(decos or {}), deco_missing)
     local best, best_note = nil, nil
     if sets then
         for _, flags in ipairs({ { false, false }, { true, false }, { false, true }, { true, true } }) do
@@ -297,7 +331,8 @@ local function game_skills(probe)
         local own = sum[s.id]
         if own and own > 0 then
             local lv = s.level and math.min(own, s.level) or own
-            equipped[#equipped + 1] = { id = s.id, level = lv, nameKo = s.nameKo, nameEn = s.nameEn, allSetsLevel = s.level, sumWithoutReserve = own }
+            -- pieces: 시리즈·그룹 스킬은 부위 수, 일반 스킬은 상한 적용 전 합계
+            equipped[#equipped + 1] = { id = s.id, level = lv, pieces = own, nameKo = s.nameKo, nameEn = s.nameEn }
         end
     end
     return equipped, best or {}, best_note
@@ -347,7 +382,14 @@ local function run_dump()
     end
     local talisman = work_at(slots[6]) and talisman_entry(work_at(slots[6]), slots[6]) or nil
 
-    local skills, all_skills, skills_note = game_skills(probe)
+    local decos = {}
+    local function add_decos(entry)
+        for _, d in ipairs(entry and entry.decorations or {}) do if d.id then decos[#decos + 1] = d end end
+    end
+    add_decos(weapon)
+    for _, a in ipairs(armor) do add_decos(a) end
+    add_decos(talisman)
+    local skills, all_skills, skills_note = game_skills(probe, decos)
     local ok_ws, stats = pcall(weapon_stats, probe)
     if not ok_ws then probe[#probe + 1] = "weapon_stats error " .. tostring(stats); stats = nil end
 
