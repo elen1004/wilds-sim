@@ -56,3 +56,13 @@
 - 보우건은 속성값 0 (탄으로 정해짐). 건랜스 전조의 프로페네시스 2자루(상자 1933·1934)는 속성값만 있고 종류가 비어 있음 → 다음 내보내기의 `raw.attribute` 로 확인.
 - 한계돌파: "+" 67부위 중 R5·R6 31부위를 앱에 반영, 나머지 36부위는 슬롯이 늘지 않는 R7·R8.
 
+
+## 장착 장비 덤프 (2026-12-17, WildsSimEquippedDump.lua)
+- 클래스·필드는 설치된 mh_analytics 모드 Lua 를 읽어서 확인 (오브젝트 익스플로러 화면 탐색 대신).
+- `app.EquipUtil.getEquipSets(0)` = 8벌, 순서는 `EQUIP_INDEX` (0 무기 … 6 호석, 7 보조 무기).
+- `getActivateSkillList` 의 항목은 `_Skill` 필드만 있고 레벨은 `get_SkillLv()` 메서드.
+- 세트 하나씩 부르면 **장비 자체 스킬만** 나옴(장식주 빠짐). 8벌 목록으로 부르면 보조 무기 스킬이 섞이고,
+  무기 장식주 스킬은 빠지거나 덜 셈(SIM-01: 슈퍼회심 없음, 공격 4 → 실제 5).
+  → 세트 0~6 의 자체 스킬 + 장식주 스킬(`AccessoryUtil.getAllAccessoryWorks` → `_AccessoryWork.ID`, `_AccessoryActiveSkill` 의 `get_SkillLv`)을
+  직접 더하고, 최대 레벨(`VariousDataManager._Setting._SkillData` 행의 `_skillId`(Skill_Fixed)·`_SkillLv` 최댓값)로 자름.
+- SIM-01(빌드 7)에서 스킬 21개(시리즈·그룹 포함) 레벨·부위 수가 게임 화면·시뮬과 모두 일치.
