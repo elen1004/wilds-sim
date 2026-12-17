@@ -47,7 +47,7 @@ export const CONDITIONS: { id: Condition; label: string; uptime: number }[] = [
   { id: "guard", label: "가드 뒤 (공격적인 방어)", uptime: 0.2 },
   { id: "foray", label: "몬스터 독·마비 중", uptime: 0.2 },
   { id: "draw", label: "발도 공격 비율", uptime: 0 },
-  { id: "overcome", label: "광룡증 극복 뒤 (흑식룡의 힘)", uptime: 0.6 },
+  { id: "overcome", label: "광룡증 극복 뒤 (흑식룡의 힘, 회심률 +15)", uptime: 0.6 },
   { id: "meal", label: "고기 먹은 뒤 (암기소의 힘)", uptime: 0.5 },
   { id: "clash", label: "힘 겨루기·상쇄 뒤 (벽수의 힘)", uptime: 0.15 },
   { id: "burst", label: "연격 유지 (흉조룡의 힘)", uptime: 0.7 },
@@ -115,6 +115,9 @@ export const COALESCENCE_HEAVY: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
   "great-sword", "hammer", "hunting-horn", "gunlance", "switch-axe", "charge-blade",
 ]);
 
+/** 광룡증을 극복하면 받는 회심률 (스킬과 상관없는 기본 효과) */
+export const OVERCOME_AFFINITY = 15;
+
 const ELEMENTS: ReadonlySet<string> = new Set(["fire", "water", "thunder", "ice", "dragon"]);
 
 const ELEMENT_ATTACK: Record<string, ElementType> = {
@@ -150,7 +153,9 @@ const EFFECTS: Record<string, Effect> = {
   // 장인: 레벨만 씀 (예리도 +10 × 레벨)
   HunterSkill_014: { apply: () => {} },
   // 시리즈·그룹 스킬
-  HunterSkill_183: { condition: "overcome", apply: (m, v, u) => { m.attackAdd += v[1] * u; } }, // 흑식룡의 힘 [감염 중, 극복 뒤]
+  // 흑식룡의 힘 [감염 중, 극복 뒤]: Ⅰ(2부위)은 광룡증에 걸리게만 하고, 극복하면 누구나 받는 회심률 +15 가 붙음
+  // (수련장 로그: 공격력 그대로, 회심률 73 → 88, 2026-12-17). Ⅱ는 여기에 공격력이 더해짐
+  HunterSkill_183: { condition: "overcome", apply: (m, v, u) => { m.affinity += OVERCOME_AFFINITY * u; m.attackAdd += v[1] * u; } },
   HunterSkill_188: { condition: "meal", apply: (m, v, u) => { m.attackAdd += v[1] * u; } }, // 암기소의 힘 [시간, 공격]
   HunterSkill_175: { condition: "clash", apply: (m, v, u) => { m.attackAdd += v[0] * u; } }, // 벽수의 힘 [공격, 시간]
   HunterSkill_186: {

@@ -252,7 +252,10 @@ export function rankWeapons(
   let topWithoutRequired: number | undefined;
   const first = entries[0];
   if (first?.hit && input.required.length) {
-    topWithoutRequired = search(searchInput(first, { required: [] }, first.hit.build, 3), solve).hits[0]?.damage;
+    // 원하는 스킬을 빼면 조건이 느슨해질 뿐이라 1등 빌드도 후보다. 탐색이 국소해에 머물러도 1등보다 낮게 나오지 않게 한다
+    const found = search(searchInput(first, { required: [] }, first.hit.build, 3), solve).hits[0]?.damage;
+    topWithoutRequired = Math.max(found ?? -Infinity, first.hit.damage ?? -Infinity);
+    if (!Number.isFinite(topWithoutRequired)) topWithoutRequired = undefined;
   }
   return {
     entries,

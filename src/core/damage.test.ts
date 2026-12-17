@@ -33,6 +33,16 @@ const plain: WeaponStats = {
 const exact: DamageSettings = { ...defaultDamageSettings(), weakPoint: 1, wound: 0, charmAttack: 0, mealAttack: 0 };
 
 describe("대미지 공식", () => {
+  it("흑식룡의 힘Ⅰ: 광룡증 극복 뒤 회심률 +15, 공격력 그대로 (수련장 2차 로그)", () => {
+    const s = { ...exact, uptime: { overcome: 1 } };
+    const r = damageFromLevels(di, plain, levels({ "흑식룡의 힘": 1 }), s);
+    expect(r.attack).toBeCloseTo(200, 6);
+    expect(r.affinity).toBe(15);
+    const r2 = damageFromLevels(di, plain, levels({ "흑식룡의 힘": 2 }), s);
+    expect(r2.attack).toBeCloseTo(215, 6);
+    expect(r2.affinity).toBe(15);
+  });
+
   it("수련장 로그와 같음: SIM-02 해머, 세로 휘두르기 1 (2026-12-17 MHWilds Analytics)", () => {
     // 게임 로그: 무기 공격력 300.988, 하양 1.32, 육질 80 / 속성 30, 모션값 41, 비회심 142.4 · 회심 194.5
     const hammer: WeaponStats = { ...plain, kind: "hammer", attack: 239, affinity: 0, element: { type: "dragon", value: 35 } };
