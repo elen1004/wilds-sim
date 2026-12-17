@@ -5,6 +5,9 @@
 -- ★ 읽기 전용: 게임 값을 읽는 함수만 부른다. 장비·세이브를 바꾸는 함수는 쓰지 않는다.
 --   reframework/data/WildsSim/equipped.json
 --
+-- F9 한 번에 장비 상자 전체(상자 번호 순서·이름·낀 장식주)와 장식주 재고도 box.json 으로 저장한다.
+--   시뮬 세트를 "어느 칸에 있는지" 알려 주는 장착 지시서를 만들 때 쓴다. 이것도 읽기만 한다.
+--
 -- 사용법: 장비를 바꾼 뒤 F9, 또는 Insert 로 REFramework 메뉴를 열고
 --   Script Generated UI > "WildsSim Equipped Dump" > [Dump] 버튼.
 --   메뉴의 Label 칸에 세트 이름(예: SIM-01)을 적어 두면 파일에 같이 들어간다.
@@ -15,6 +18,8 @@
 
 local SCRIPT_NAME = "WildsSim Equipped Dump"
 local JSON_PATH = "WildsSim/equipped.json"
+local BOX_PATH = "WildsSim/box.json" -- 장비 상자 전체 순서 (위치 안내 지시서용)
+local EMPTY_BOX_FLAG = 0x80
 local HOTKEY = 0x78 -- F9
 local LANG_EN, LANG_KO = 1, 11
 local PLAYER = 0 -- 장비 함수의 System.Int32 인자 (덤프 v2 에서 0 = 본인)
@@ -390,6 +395,131 @@ local function weapon_stats(probe)
 end
 
 ------------------------------------------------------------------------
+-- 장비 상자 전체 (box.json)
+------------------------------------------------------------------------
+
+-- 숫자·문자 필드만 골라 담는다 (구조를 모르는 재고 데이터 확인용)
+local function plain_fields(obj)
+    local out = {}
+    local ok_td, td = pcall(function() return obj:get_type_definition() end)
+    if not ok_td or not td then return out end
+    local ok, fields = pcall(function() return td:get_fields() end)
+    for _, f in ipairs(ok and fields or {}) do
+        local sok, static = pcall(function() return f:is_static() end)
+        if sok and not static then
+            local v = field(obj, f:get_name())
+            local n = number(v)
+            if n ~= nil then out[f:get_name()] = n
+            elseif type(v) == "string" then out[f:get_name()] = v end
+        end
+    end
+    return out
+end
+
+local function field_list(obj)
+    local out = {}
+    local ok_td, td = pcall(function() return obj:get_type_definition() end)
+    if not ok_td or not td then return out end
+    local ok, fields = pcall(function() return td:get_fields() end)
+    for _, f in ipairs(ok and fields or {}) do
+        local tok, tn = pcall(function() return f:get_type():get_full_name() end)
+        out[#out + 1] = f:get_name() .. " : " .. (tok and tostring(tn) or "?")
+    end
+    return out
+end
+
+local function deco_ids(work)
+    local out = {}
+    local arr = field(work, "EquipmentAccessoryIdArray")
+    for i = 0, size(arr) - 1 do out[#out + 1] = number(element(arr, i)) or -1 end
+    return out
+end
+
+local deco_name_cache = {}
+local function deco_name(id)
+    if deco_name_cache[id] == nil then
+        deco_name_cache[id] = text(call("app.EquipDef", "Name(app.EquipDef.ACCESSORY_ID)", id), LANG_KO) or false
+    end
+    return deco_name_cache[id] or nil
+end
+
+local function dump_box(save, equip, box, slots)
+    local items, counts = {}, { weapon = 0, armor = 0, talisman = 0, other = 0 }
+    local equipped_at = {}
+    for i = 0, 6 do if slots[i] then equipped_at[slots[i]] = i end end
+    local used_decos = {}
+    for b = 0, size(box) - 1 do
+        local work = element(box, b)
+        local flags = number(field(work, "Category_Gender")) or EMPTY_BOX_FLAG
+        if work and (flags & EMPTY_BOX_FLAG) == 0 then
+            local ok, cat = pcall(function() return work:call("get_Category") end)
+            cat = ok and number(cat) or nil
+            local e
+            if cat == 1 then
+                local w = weapon_entry(work, b)
+                e = { box = b, kind = "weapon", weaponType = w.weaponType, weaponId = w.weaponId, artian = w.artian, nameKo = w.nameKo,
+                      sortId = number(call("app.WeaponDef", "SortId(app.WeaponDef.TYPE, System.Int32)", w.weaponType, w.weaponId)) }
+                counts.weapon = counts.weapon + 1
+            elseif cat == 0 then
+                local part = number(field(work, "FreeVal1")) or 0
+                local series = number(field(work, "FreeVal0"))
+                local tok, sp = pcall(function() return work:call("isSpUpgrade") end)
+                e = {
+                    box = b, kind = "armor", part = PART_NAMES[part + 1], series = series,
+                    seriesFixed = fixed("app.ArmorDef.SERIES", series),
+                    nameKo = text(call("app.ArmorDef", "Name(app.ArmorDef.ARMOR_PARTS, app.ArmorDef.SERIES)", part, series), LANG_KO),
+                    transcended = (tok and type(sp) == "boolean") and sp or nil,
+                    sortId = number(call("app.ArmorDef", "SortId(app.ArmorDef.SERIES)", series)),
+                }
+                counts.armor = counts.armor + 1
+            elseif cat == 2 then
+                local t = talisman_entry(work, b)
+                e = { box = b, kind = "talisman", rarity = t.rarity, skills = t.skills, slotsRaw = t.slotsRaw }
+                counts.talisman = counts.talisman + 1
+            else
+                e = { box = b, kind = "other", category = cat }
+                counts.other = counts.other + 1
+            end
+            e.decorations = deco_ids(work)
+            for _, d in ipairs(e.decorations) do
+                if d >= 0 then used_decos[d] = (used_decos[d] or 0) + 1 end
+            end
+            if equipped_at[b] then e.equipped = equipped_at[b] end
+            items[#items + 1] = e
+        end
+    end
+    -- 장식주: 남는 재고(_AccessoryBox 의 ID·Num) + 장비에 낀 개수, 게임 정렬 순서(SortId)
+    local stock = {}
+    local abox = field(equip, "_AccessoryBox")
+    for i = 0, size(abox) - 1 do
+        local a = element(abox, i)
+        local id, num = number(field(a, "ID")), number(field(a, "Num"))
+        if id and id >= 0 and num and num > 0 then stock[id] = (stock[id] or 0) + num end
+    end
+    local ids = {}
+    for id in pairs(used_decos) do ids[id] = true end
+    for id in pairs(stock) do ids[id] = true end
+    local decos = {}
+    for id in pairs(ids) do
+        decos[#decos + 1] = {
+            id = id, fixed = fixed("app.EquipDef.ACCESSORY_ID", id), nameKo = deco_name(id),
+            free = stock[id] or 0, inUse = used_decos[id] or 0,
+            sortId = number(call("app.EquipDef", "SortId(app.EquipDef.ACCESSORY_ID)", id)),
+            skills = deco_skill_map()[id],
+        }
+    end
+    table.sort(decos, function(a, b) return a.id < b.id end)
+    local probe = { saveFields = field_list(save) }
+    local data = {
+        format = "wilds-sim-box", version = 1,
+        dumpedAt = select(2, pcall(function() return os.date("!%Y-%m-%dT%H:%M:%SZ") end)),
+        boxSize = size(box), counts = counts, items = items, decorations = decos, probe = probe,
+    }
+    if json.dump_file(BOX_PATH, data) == false then return false end
+    return true, counts
+end
+
+------------------------------------------------------------------------
 -- 덤프
 ------------------------------------------------------------------------
 
@@ -449,7 +579,10 @@ local function run_dump()
         probe = probe,
     }
     if json.dump_file(JSON_PATH, data) == false then return false, "Could not write " .. JSON_PATH end
-    return true, string.format("Dumped %s: %d skills -> reframework/data/%s", state.label ~= "" and state.label or "(no label)", #skills, JSON_PATH)
+    local bok, bres, counts = pcall(dump_box, save, equip, box, slots)
+    local box_note = (bok and bres) and string.format(" / box: %d weapons, %d armor, %d talismans", counts.weapon, counts.armor, counts.talisman)
+        or (" / box dump failed: " .. tostring(bok and "write" or bres))
+    return true, string.format("Dumped %s: %d skills -> reframework/data/%s", state.label ~= "" and state.label or "(no label)", #skills, JSON_PATH) .. box_note
 end
 
 local function tick()
@@ -472,7 +605,7 @@ if not hooked then re.on_frame(tick) end
 
 re.on_draw_ui(function()
     if not imgui.tree_node(SCRIPT_NAME) then return end
-    imgui.text("Saves the equipped gear and active skills to a file (F9). Read-only.")
+    imgui.text("Saves the equipped gear, active skills and the whole equipment box to files (F9). Read-only.")
     local changed, value = imgui.input_text("Label", state.label)
     if changed then state.label = value end
     if imgui.button("Dump") then state.pending = true end
