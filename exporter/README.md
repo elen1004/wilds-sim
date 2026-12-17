@@ -65,3 +65,11 @@
   `pieces` = 자르기 전 합계 = 시리즈·그룹 스킬은 부위 수), `label`(메뉴에서 세트 이름 입력), 덤프 시각.
 - 개인 파일이라 저장소에 올리지 않는다.
 - 쓰는 법: 시뮬 세트를 게임 마이 세트("SIM-01" …)로 한 번 등록 → 마이 세트 불러오기 → F9 → 파일을 시뮬 기대 스킬과 대조.
+
+## 수련장 대미지 기록 도우미 (2026-12-17)
+
+`reframework/autorun/WildsSimRecordHelper.lua` — MHWilds Analytics(별도 모드)가 설치돼 있을 때만 동작해요.
+
+- 그 모드는 수련장에 들어갈 때만 기록을 켜고 "Dump & Stop Recording" 을 누르면 꺼서, 다시 재려면 수련장을 나갔다 와야 했어요.
+- **F10** (또는 REFramework 메뉴 "WildsSim Record Helper" 의 버튼): 기록이 꺼져 있으면 새로 켜고, 켜져 있으면 저장하고 꺼요. 파일은 그 모드와 같은 `reframework/data/mh_analytics/training_<시각>.json`.
+- 장비·저장 데이터는 건드리지 않아요.
