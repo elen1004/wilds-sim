@@ -93,7 +93,7 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
     [...cands].sort((a, b) => decoScore(b, want) - decoScore(a, want) || (equippedNow.has(b.box) ? 1 : 0) - (equippedNow.has(a.box) ? 1 : 0) || a.box - b.box)[0];
 
   lines.push(`# ${build.name} 장착 위치 안내`, "");
-  lines.push(`상자 덤프: ${box.dumpedAt}. 상자 정렬을 **기본**으로 두고 보세요 (X → 맨 아래 "기본"). 한 페이지 = 6열 × 9행, 페이지는 Q/E.`, "");
+  lines.push(`상자 덤프: ${box.dumpedAt}. 상자 정렬을 **기본**으로 두고 보세요 (X → 맨 아래 "기본"). 한 페이지 = 6열 × 9행, 페이지는 Q/E. 상자는 지금 낀 장비가 있는 페이지로 열리니 아래 페이지 표시를 보고 넘기세요.`, "");
 
   // 무기
   if (sheet.weapon) {
