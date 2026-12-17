@@ -136,13 +136,26 @@ local function skill_info(info)
         if sok and not static then
             local name = f:get_name()
             local ftype = select(2, pcall(function() return f:get_type():get_full_name() end))
-            local v = number(field(info, name))
+            local fv = field(info, name)
+            local v = number(fv)
+            if v == nil and fv ~= nil then
+                -- 숫자가 아닌 필드는 타입 이름만 남긴다 (레벨 필드 찾기용)
+                raw[name] = "<" .. tostring(ftype) .. ">"
+                local mok, mv = pcall(function() return fv:call("ToString()") end)
+                if mok and mv ~= nil then raw[name] = raw[name] .. " " .. tostring(mv) end
+            end
             if v ~= nil then
                 raw[name] = v
                 if ftype == "app.HunterDef.Skill" and id == nil then id = v end
                 local lower = name:lower()
                 if level == nil and (lower:find("lv", 1, true) or lower:find("level", 1, true)) then level = v end
             end
+        end
+    end
+    if level == nil then
+        for _, getter in ipairs({ "get_SkillLv", "get_SkillLevel", "get_Lv", "get_Level", "get_Lvl" }) do
+            local gok, gv = pcall(function() return info:call(getter) end)
+            if gok and number(gv) then level = number(gv); raw[getter] = level; break end
         end
     end
     if not id or id <= 0 then return nil end
@@ -242,10 +255,31 @@ end
 -- 게임이 계산한 발동 스킬 (확인 안 된 방법은 probe 에 결과를 남김)
 ------------------------------------------------------------------------
 
+-- getEquipSets 는 8벌을 준다 (EQUIP_INDEX 순서로 보면 0 무기 … 6 호석, 7 보조 무기).
+-- 전체 목록에는 보조 무기 스킬도 섞이므로, 0~6 세트 스킬 레벨을 더한 값과 전체 목록 레벨 중 작은 값을 쓴다.
+-- (합이 최대 레벨을 넘으면 전체 목록 값 = 최대 레벨이 되므로 min 이 실제 장착 레벨과 같다)
+local RESERVE_SET = 7
+
 local function game_skills(probe)
     local sets, err = call("app.EquipUtil", "getEquipSets(System.Int32)", PLAYER)
     local set_items = list_items(sets)
     probe[#probe + 1] = string.format("getEquipSets(%d): %d sets%s", PLAYER, #set_items, err and (" err=" .. err) or "")
+    local idx_names = enum_maps("app.EquipDef.EQUIP_INDEX")
+    local names = {}
+    for v, n in pairs(idx_names) do names[#names + 1] = v .. "=" .. n end
+    table.sort(names)
+    probe[#probe + 1] = "EQUIP_INDEX: " .. table.concat(names, ", ")
+    local sum = {}
+    for i, set in ipairs(set_items) do
+        local per = skill_list(call("app.EquipUtil", "getActivateSkillList(app.EquipDef.EquipSet, System.Boolean, System.Boolean)", set, false, false))
+        local parts = {}
+        for _, s in ipairs(per) do
+            parts[#parts + 1] = (s.nameKo or ("#" .. s.id)) .. (s.level and (" Lv" .. s.level) or "")
+            if i - 1 ~= RESERVE_SET then sum[s.id] = (sum[s.id] or 0) + (s.level or 0) end
+        end
+        probe[#probe + 1] = string.format("set[%d] attack=%s: %s", i - 1,
+            tostring(number(call("app.WeaponUtil", "getAttack(app.EquipDef.EquipSet)", set))), table.concat(parts, " / "))
+    end
     local best, best_note = nil, nil
     if sets then
         for _, flags in ipairs({ { false, false }, { true, false }, { false, true }, { true, true } }) do
@@ -258,7 +292,15 @@ local function game_skills(probe)
             if not best or #skills > #best then best, best_note = skills, note end
         end
     end
-    return best or {}, best_note
+    local equipped = {}
+    for _, s in ipairs(best or {}) do
+        local own = sum[s.id]
+        if own and own > 0 then
+            local lv = s.level and math.min(own, s.level) or own
+            equipped[#equipped + 1] = { id = s.id, level = lv, nameKo = s.nameKo, nameEn = s.nameEn, allSetsLevel = s.level, sumWithoutReserve = own }
+        end
+    end
+    return equipped, best or {}, best_note
 end
 
 -- 무기 수치 (스킬 반영 전 무기 자체 값). 장착 무기 EquipSet 은 getEquipSet(EQUIP_INDEX, 플레이어)
@@ -305,7 +347,7 @@ local function run_dump()
     end
     local talisman = work_at(slots[6]) and talisman_entry(work_at(slots[6]), slots[6]) or nil
 
-    local skills, skills_note = game_skills(probe)
+    local skills, all_skills, skills_note = game_skills(probe)
     local ok_ws, stats = pcall(weapon_stats, probe)
     if not ok_ws then probe[#probe + 1] = "weapon_stats error " .. tostring(stats); stats = nil end
 
@@ -316,7 +358,7 @@ local function run_dump()
 
     local data = {
         format = "wilds-sim-equipped",
-        version = 1,
+        version = 2,
         dumpedAt = dumped_at,
         label = state.label,
         equipIndex = raw_index,
@@ -325,6 +367,7 @@ local function run_dump()
         armor = armor,
         talisman = talisman,
         skills = skills,
+        skillsAllSets = all_skills,
         skillsSource = skills_note,
         probe = probe,
     }
