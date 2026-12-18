@@ -7,6 +7,8 @@
 //   속성 = (무기 속성값 × 배율 + 더하기) × 예리도 속성 보정   (속성은 회심을 타지 않는 것으로 봄)
 //   1타 대미지 = 물리 × 모션값/100 × 물리 육질/100 + 속성 × 기술별 속성 배율 × 속성 육질/100
 //   기술별 속성 배율 = 게임 기술 데이터의 _StatusAttrRate (랜스 찌르기 1.2 등). 평균 모션값에 맞춰 무기종별 평균을 쓴다
+//   건랜스 포격 = 공격력 × 포술 배율 (회심·슈퍼회심·예리도·육질을 타지 않음. 사용자 경험 규칙 2026-12-18)
+//   건랜스 1타 = (1 − 포격 비중) × 위 1타 + 포격 비중 × 포격 1발 (포격 1발은 회심 없는 평균 1타 크기로 맞춤)
 // 조건부 스킬은 "가동률"(0~1)만큼 효과를 평균낸다 (예: 도전자 50% → 공격력 +20 × 0.5).
 // 확실한 수치를 못 구한 스킬(연격·회심격【속성】 등)은 계산에 넣지 않고 따로 알려 준다.
 
@@ -23,6 +25,8 @@ export const SHARP_KO: Record<SharpColor, string> = {
   red: "빨강", orange: "주황", yellow: "노랑", green: "초록", blue: "파랑", white: "하양", purple: "보라",
 };
 const RAW_SHARP: Record<SharpColor, number> = { red: 0.5, orange: 0.75, yellow: 1, green: 1.05, blue: 1.2, white: 1.32, purple: 1.39 };
+/** 포격 크기를 맞출 때 기준으로 삼는 포술 배율 (포술 3) */
+const SHELL_REF_MUL = 1.3;
 const ELEMENT_SHARP: Record<SharpColor, number> = { red: 0.25, orange: 0.5, yellow: 0.75, green: 1, blue: 1.0625, white: 1.15, purple: 1.25 };
 
 /** 무기종별 평균 모션값 (가정치, 설정에서 바꿀 수 있음). 물리와 속성의 비중을 정한다 */
@@ -45,6 +49,19 @@ export function elementRateOf(settings: DamageSettings, kind: WeaponKind): numbe
   if (settings.elementRate != null) return settings.elementRate;
   const per = ELEMENT_PER_MOTION[kind];
   return per === undefined ? 1 : (per * (settings.motion ?? DEFAULT_MOTION[kind])) / 100;
+}
+
+/**
+ * 무기종별 기본 "포격 비중" (전체 대미지 중 포격 몫, 가정치). 건랜스만 0.5.
+ * 포격은 공격력만 타고 회심·슈퍼회심의 영향을 받지 않아서(사용자 경험 규칙 2026-12-18),
+ * 비중이 클수록 혼신·간파 같은 회심 스킬보다 역습·공격적인 방어·완전 충전·앙심 같은 공격력 스킬이 유리해진다.
+ */
+export const DEFAULT_SHELL_SHARE: Partial<Record<WeaponKind, number>> = { gunlance: 0.5 };
+
+/** 포격 비중. 직접 넣은 값 > 무기종 기본값 > 0. 포격이 없는 무기는 늘 0 */
+export function shellShareOf(settings: DamageSettings, kind: WeaponKind): number {
+  if (DEFAULT_SHELL_SHARE[kind] === undefined) return 0;
+  return Math.max(0, Math.min(1, settings.shellShare ?? DEFAULT_SHELL_SHARE[kind]!));
 }
 
 export const MELEE: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
@@ -89,6 +106,8 @@ export type DamageSettings = {
   motion: number | null;
   /** 평균 기술별 속성 배율. null 이면 무기종 데이터로 계산 (elementRateOf) */
   elementRate?: number | null;
+  /** 건랜스 포격 비중 0~1 (전체 대미지 중 포격 몫). null 이면 무기종 기본값 (shellShareOf) */
+  shellShare?: number | null;
   /** "auto" = 무기 예리도 + 장인으로 닿는 가장 높은 색을 유지한다고 봄 */
   sharpness: "auto" | SharpColor;
   /** 힘의 부적 공격력 (실제값). 와일즈는 가지고만 있으면 항상 +6. 수련장 로그로 확인 (2026-12-17) */
@@ -105,6 +124,7 @@ export const defaultDamageSettings = (): DamageSettings => ({
   elementHitzone: 20,
   motion: null,
   elementRate: null,
+  shellShare: null,
   sharpness: "auto",
   charmAttack: 6,
   mealAttack: 5,
@@ -125,6 +145,8 @@ type Mods = {
   elementAdd: number;
   /** 장인 레벨 */
   handicraft: number;
+  /** 포격에만 곱하는 배율 (포술) */
+  shellMul: number;
 };
 
 type Ctx = { settings: DamageSettings; kind: WeaponKind; element: ElementType | null; levels: Map<string, number> };
@@ -176,6 +198,9 @@ const EFFECTS: Record<string, Effect> = {
   HunterSkill_111: { condition: "foray", apply: (m, v, u) => { m.attackAdd += v[0] * u; m.affinity += v[1] * u; } },
   // 발도술【기】: [회심률]
   HunterSkill_029: { condition: "draw", apply: (m, v, u) => { m.affinity += v[0] * u; } },
+  // 포술: [?, 용격포 관련, 포격 불속성(실제값), 포격 배율%] — 4번째 값(110/120/130)을 포격 배율로 봄.
+  // 포술 3 은 건랜스 필수 스킬이라 추천 순위에는 영향이 거의 없고, 포격 몫의 크기만 바뀐다
+  HunterSkill_035: { canApply: (kind) => kind === "gunlance", apply: (m, v) => { m.shellMul *= v[3] / 100; } },
   // 장인: 레벨만 씀 (예리도 +10 × 레벨)
   HunterSkill_014: { apply: () => {} },
   // 시리즈·그룹 스킬
@@ -277,6 +302,12 @@ export function topSharpness(w: WeaponStats, handicraftLevel: number): SharpColo
 export type DamageResult = {
   /** 1타 기대 대미지 (가정치 기준) */
   hit: number;
+  /** 칼날(포격이 아닌) 공격 1타 */
+  blade: number;
+  /** 포격 1발 (포격이 없는 무기는 0) */
+  shell: number;
+  /** 계산에 쓴 포격 비중 */
+  shellShare: number;
   /** 물리 기댓값 (모션값 100, 육질 100 기준) */
   efr: number;
   /** 속성 기댓값 (육질 100 기준) */
@@ -296,7 +327,7 @@ export type DamageResult = {
 /** levels: 게임 스킬 이름표 → 레벨 (시리즈·그룹 스킬은 발동 레벨) */
 export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<string, number>, settings: DamageSettings): DamageResult {
   // 공격력 = 무기 × 배율들(공격·주인의 혼 …) + 더하기들(스킬·힘의 부적·식사) — 수련장 로그에서 소수점까지 일치
-  const m: Mods = { attackMul: 1, attackAdd: (settings.charmAttack ?? 6) + (settings.mealAttack ?? 5), affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0 };
+  const m: Mods = { attackMul: 1, attackAdd: (settings.charmAttack ?? 6) + (settings.mealAttack ?? 5), affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0, shellMul: 1 };
   const ctx: Ctx = { settings, kind: w.kind, element: w.element?.type ?? null, levels };
   const conditions: Condition[] = [];
   const notCounted: string[] = [];
@@ -325,8 +356,13 @@ export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<st
   const efr = attack * rawSharp * critFactor;
   const efe = element * elemSharp;
   const motion = settings.motion ?? DEFAULT_MOTION[w.kind];
-  const hit = (efr * motion * settings.rawHitzone) / 10000 + (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
-  return { hit, efr, efe, attack, affinity, critMul: m.critMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
+  const blade = (efr * motion * settings.rawHitzone) / 10000 + (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
+  // 포격 1발: 공격력 × 포술 배율만 탄다 (회심·예리도 없음). 비중이 "대미지 몫"이 되도록 크기는
+  // 회심 없이 하양 예리도로 같은 모션값·육질을 때린 1타에 맞춘다 (포술 3 = 1.3배를 기준 1로)
+  const share = shellShareOf(settings, w.kind);
+  const shell = share > 0 ? (attack * (m.shellMul / SHELL_REF_MUL) * RAW_SHARP.white * motion * settings.rawHitzone) / 10000 : 0;
+  const hit = (1 - share) * blade + share * shell;
+  return { hit, blade, shell, shellShare: share, efr, efe, attack, affinity, critMul: m.critMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
 }
 
 export type DamageIndex = {
