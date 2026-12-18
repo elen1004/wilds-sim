@@ -114,8 +114,8 @@ export function DamageSettingsEditor({
   const slider = (c: (typeof CONDITIONS)[number]) => (
     <label key={c.id} className="uptime">
       <span>{c.label}</span>
-      <input type="range" min={0} max={100} step={5} value={Math.round(uptimeOf(settings, c.id) * 100)} onChange={(e) => setUptime(c.id, Number(e.target.value) / 100)} />
-      <span className="num">{pct(uptimeOf(settings, c.id))}</span>
+      <input type="range" min={0} max={100} step={5} value={Math.round(uptimeOf(settings, c.id, kind) * 100)} onChange={(e) => setUptime(c.id, Number(e.target.value) / 100)} />
+      <span className="num">{pct(uptimeOf(settings, c.id, kind))}</span>
     </label>
   );
   const shown = CONDITIONS.filter((c) => active.includes(c.id));

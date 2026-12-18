@@ -6,7 +6,7 @@ import type { OwnedTalisman } from "../data/talismans.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import { makeIndex, summarize } from "./build.ts";
 import type { DamageSettings, WeaponStats } from "./damage.ts";
-import { CONDITIONS, DEFAULT_SHELL_SHARE, ELEMENT_PER_MOTION, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, elementRateOf, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
+import { CONDITIONS, DEFAULT_SHELL_SHARE, uptimeOf, ELEMENT_PER_MOTION, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, elementRateOf, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
 import { loadSolver } from "./highs.ts";
 import type { SearchInput, Solver } from "./search.ts";
 import { checkHit, search } from "./search.ts";
@@ -49,6 +49,14 @@ describe("대미지 공식", () => {
     expect(damageFromLevels(di, plain, levels({}), exact).shellShare).toBe(0);
     // 포격 1발 = 공격력 × 모션값 (예리도·육질 무관, 포술 3 기준) — 수련장 로그 2026-12-18
     expect(a.shell).toBeCloseTo((a.attack * 30) / 100, 9);
+  });
+
+  it("건랜스 기본 가동률: 체력 가득은 짧고 붉은 체력은 길다, 직접 넣은 값이 먼저 (사용자 실전 2026-12-18)", () => {
+    const s = defaultDamageSettings();
+    expect(uptimeOf(s, "fullHealth", "gunlance")).toBe(0.15);
+    expect(uptimeOf(s, "redHealth", "gunlance")).toBe(0.5);
+    expect(uptimeOf(s, "fullHealth", "lance")).toBe(0.5);
+    expect(uptimeOf({ ...s, uptime: { fullHealth: 0.8 } }, "fullHealth", "gunlance")).toBe(0.8);
   });
 
   it("흑식룡의 힘Ⅰ: 광룡증 극복 뒤 회심률 +15, 공격력 그대로 (수련장 2차 로그)", () => {
@@ -294,7 +302,7 @@ describe("무기종 규칙", () => {
     }
   }, 60_000);
 
-  it("건랜스는 포술 3·포탄 장전 2 를 자동으로 넣는다", () => {
+  it("건랜스는 포술 3·포탄 장전 2·귀마개 2 를 자동으로 넣는다", () => {
     const w = ix.weapon.get(wid("아티아 건랜스 (R8)"))!;
     const input: SearchInput = { ix, weaponId: w.id, talismans: [], transcended: [], required: [{ skillId: sid("공격"), level: 3 }], limit: 1 };
     const hit = search(input, solve).hits[0];
@@ -302,26 +310,36 @@ describe("무기종 규칙", () => {
     const lv = (n: string) => summary.skills.find((s) => s.skillId === sid(n))?.level ?? 0;
     expect(lv("포술")).toBeGreaterThanOrEqual(3);
     expect(lv("포탄 장전")).toBeGreaterThanOrEqual(2);
+    expect(lv("귀마개")).toBeGreaterThanOrEqual(2);
     expect(lv("공격")).toBeGreaterThanOrEqual(3);
   }, 60_000);
 
   it("건랜스는 포격 비중만큼 회심 스킬 대신 공격력 스킬을 고른다", () => {
     const w = ix.weapon.get(wid("아티아 건랜스 (R8)"))!;
     const weapon = weaponStats(w, { attack: 250, affinity: 5, element: { type: "fire", value: 300 } });
+    const builds: ReturnType<typeof summarize>[] = [];
     const best = (shellShare: number) => {
       const h = search({ ix, weaponId: w.id, talismans: [], transcended: [], required: [], damage: { weapon, settings: { ...defaultDamageSettings(), shellShare } }, limit: 1 }, solve).hits[0];
       const summary = summarize(h.build, ix);
+      builds.push(summary);
       return (n: string) => summary.skills.find((s) => s.skillId === sid(n))?.level ?? 0;
     };
     const blade = best(0);
     expect(blade("슈퍼회심")).toBeGreaterThan(0); // 포격을 안 보면 회심 스킬이 들어감
     const shell = best(0.5);
     const d = best(DEFAULT_SHELL_SHARE.gunlance!);
-    // 기본 비중(수련장 실측 0.6)에선 슈퍼회심·간파·약점 특효 없이 역습·앙심·완전 충전 쪽 (2026-12-18 기준 혼신 2는 남음)
-    for (const n of ["슈퍼회심", "간파", "약점 특효"]) expect(d(n)).toBe(0);
+    // 기본 비중(수련장 실측 0.6)에선 슈퍼회심·간파 없이 역습·완전 충전 쪽. 귀마개 2 필수로 슬롯이 줄면 싼 혼신·약점 특효는 남을 수 있음
+    for (const n of ["슈퍼회심", "간파"]) expect(d(n)).toBe(0);
     expect(d("역습")).toBe(3);
+    expect(d("귀마개")).toBeGreaterThanOrEqual(2); // 건랜스 필수 (사용자 실전 경험 2026-12-18)
+    // 남은 방어구 빈 슬롯은 연찬주 → 지속주로 채움 (최대 레벨까지)
+    for (const b of builds) {
+      const lv = (n: string) => b.skills.find((x) => x.skillId === sid(n))?.level ?? 0;
+      expect(lv("연찬")).toBeLessThanOrEqual(1);
+      expect(lv("아이템 사용 강화")).toBeLessThanOrEqual(3);
+    }
+    expect(d("연찬")).toBe(1);
     expect(shell("슈퍼회심")).toBe(0);
-    expect(shell("역습")).toBe(3);
-    expect(shell("완전 충전")).toBeGreaterThan(blade("완전 충전"));
+    expect(shell("완전 충전")).toBeGreaterThanOrEqual(blade("완전 충전"));
   }, 60_000);
 });

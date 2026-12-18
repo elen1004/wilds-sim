@@ -34,6 +34,7 @@ const REQUIRED: Partial<Record<WeaponKind, { name: string; level: number }[]>> =
   gunlance: [
     { name: "포술", level: 3 },
     { name: "포탄 장전", level: 2 },
+    { name: "귀마개", level: 2 }, // 사용자 실전 경험 2026-12-18
   ],
 };
 
@@ -45,3 +46,9 @@ export function weaponRule(kind: WeaponKind | null | undefined): WeaponRule {
     preferred: SHARP_WEAPONS.has(kind) ? ["명검", "장인"] : [],
   };
 }
+
+/**
+ * 대미지 탐색 뒤 남은 방어구 빈 슬롯을 채울 장식주 (앞에서부터, 스킬 최대 레벨까지).
+ * 사용자 실전 경험 2026-12-18: 빈 1슬롯은 연찬주 1·지속주 3 이 쓸모 있음 (내열주·적응주 같은 덤은 도움 안 됨).
+ */
+export const SPARE_SLOT_FILLERS: string[] = ["연찬주【1】", "지속주【1】"];
