@@ -84,7 +84,7 @@ export const CONDITIONS: { id: Condition; label: string; uptime: number }[] = [
   { id: "foray", label: "몬스터 독·마비 중", uptime: 0.2 },
   { id: "draw", label: "발도 공격 비율", uptime: 0 },
   { id: "overcome", label: "광룡증 극복 뒤 (흑식룡의 힘, 회심률 +15)", uptime: 0.6 },
-  { id: "meal", label: "고기 먹은 뒤 (암기소의 힘)", uptime: 0.5 },
+  { id: "meal", label: "고기 먹은 뒤 (암기소의 힘)", uptime: 0.9 }, // 사용자: 계속 먹으면 됨 (2026-12-18)
   { id: "clash", label: "힘 겨루기·상쇄 뒤 (벽수의 힘)", uptime: 0.15 },
   { id: "burst", label: "연격 유지 (흉조룡의 힘)", uptime: 0.7 },
   { id: "guts", label: "근성 발동 전 (주인의 혼)", uptime: 0.9 },
@@ -130,7 +130,16 @@ export const defaultDamageSettings = (): DamageSettings => ({
   mealAttack: 5,
 });
 
-export const uptimeOf = (s: DamageSettings, c: Condition): number => s.uptime[c] ?? CONDITIONS.find((x) => x.id === c)!.uptime;
+/**
+ * 무기종별 기본 가동률 (사용자 실전 경험). 직접 바꾼 값이 있으면 그게 먼저.
+ * 건랜스 2026-12-18: 포격 반동·가드 깎임으로 체력이 가득인 때가 거의 없어 완전 충전은 짧고, 붉은 체력(앙심)은 길다.
+ */
+export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition, number>>>> = {
+  gunlance: { fullHealth: 0.15, redHealth: 0.5 },
+};
+
+export const uptimeOf = (s: DamageSettings, c: Condition, kind?: WeaponKind | null): number =>
+  s.uptime[c] ?? (kind ? WEAPON_UPTIME[kind]?.[c] : undefined) ?? CONDITIONS.find((x) => x.id === c)!.uptime;
 
 // ---------------- 스킬 효과 ----------------
 
@@ -342,7 +351,7 @@ export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<st
       continue;
     }
     if (e.canApply && !e.canApply(w.kind)) continue;
-    const u = e.condition ? uptimeOf(settings, e.condition) : 1;
+    const u = e.condition ? uptimeOf(settings, e.condition, w.kind) : 1;
     if (e.condition && !conditions.includes(e.condition)) conditions.push(e.condition);
     e.apply(m, values, u, ctx);
   }

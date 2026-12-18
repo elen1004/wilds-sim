@@ -26,7 +26,7 @@ import type { ResKey } from "./resist.ts";
 import { resistOfSummary, resistScore, resistSkills } from "./resist.ts";
 import type { PoolIndex } from "./talismanPool.ts";
 import { rarityForRequirement, slotsCover } from "./talismanPool.ts";
-import { weaponRule } from "./weaponRules.ts";
+import { SPARE_SLOT_FILLERS, weaponRule } from "./weaponRules.ts";
 
 export type Requirement = { skillId: number; level: number };
 
@@ -476,6 +476,39 @@ function toBuild(input: SearchInput, model: Model, values: Record<string, number
   return { build, spareSlots, defense };
 }
 
+/**
+ * 방어구·호석의 빈 방어구 슬롯을 SPARE_SLOT_FILLERS 순서대로 채운다 (스킬 최대 레벨을 넘지 않게).
+ * 대미지 탐색 결과에만 쓴다: 빈 칸을 그냥 두면 게임에선 예전 장식주(내열주 등)가 남아 쓸모없는 덤이 됨. 채웠으면 true
+ */
+export function fillSpareSlots(ix: GameIndex, build: Build): boolean {
+  const fillers = SPARE_SLOT_FILLERS.map((n) => ix.data.decorations.find((d) => d.name.ko === n)).filter((d): d is Decoration => !!d && d.kind === "armor");
+  if (!fillers.length) return false;
+  const levels = new Map<number, number>();
+  for (const s of summarize(build, ix).skills) levels.set(s.skillId, s.level);
+  const room = (d: Decoration) => d.skills.every((x) => (levels.get(x.skillId) ?? 0) + x.level <= (ix.skill.get(x.skillId)?.maxLevel ?? 0));
+  const free: { list: DecoList; index: number; size: number }[] = [];
+  for (const part of ARMOR_PARTS) {
+    const eq = build.armor[part];
+    const piece = eq && ix.armor.get(eq.pieceId);
+    if (!eq || !piece) continue;
+    armorSlots(piece, eq.transcended).forEach((size, index) => { if (eq.decorations[index] == null) free.push({ list: eq.decorations, index, size }); });
+  }
+  if (build.talisman?.kind === "owned") {
+    const t = build.talisman;
+    t.talisman.slots.forEach((s, index) => { if (s.kind === "armor" && t.decorations[index] == null) free.push({ list: t.decorations, index, size: s.size }); });
+  }
+  free.sort((a, b) => a.size - b.size);
+  let changed = false;
+  for (const slot of free) {
+    const d = fillers.find((f) => f.slot <= slot.size && room(f));
+    if (!d) continue;
+    slot.list[slot.index] = d.id;
+    for (const x of d.skills) levels.set(x.skillId, (levels.get(x.skillId) ?? 0) + x.level);
+    changed = true;
+  }
+  return changed;
+}
+
 /** 결과 빌드가 조건을 만족하는지 빌더 계산으로 확인. 문제 목록(없으면 빈 배열) */
 export function checkHit(input: SearchInput, hit: SearchHit): string[] {
   const summary = summarize(hit.build, input.ix);
@@ -719,6 +752,9 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
       if (same < 0) hits.push(h);
       else if (h.damage > hits[same].damage! + 1e-9) hits[same] = h;
     }
+  }
+  for (const h of hits) {
+    if (fillSpareSlots(input.ix, h.build)) h.damage = hitDamage(input, h.build);
   }
   hits.sort((a, b) => b.damage! - a.damage! || b.spareSlots - a.spareSlots || b.defense - a.defense);
   stats.ms = Date.now() - started;
