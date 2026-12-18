@@ -114,7 +114,8 @@ describe("순위·판정·필요 호석", () => {
   });
 
   it("필요 호석: 제시한 호석이면 실제로 완성되고, 생성표에서 나올 수 있다", () => {
-    const inp = input({ 공격: 5, 간파: 5, "약점 특효": 5, 도전자: 5, 슈퍼회심: 3 }, []);
+    // 대검은 집중 3 이 자동으로 들어가서(무기종 규칙) 슈퍼회심까지 넣으면 어떤 호석으로도 안 됨
+    const inp = input({ 공격: 5, 간파: 5, "약점 특효": 5, 도전자: 5 }, []);
     expect(search(inp, solve).status).toBe("infeasible");
     const out = neededTalismans(inp, px, solve);
     expect(out.noTalismanNeeded).toBe(false);

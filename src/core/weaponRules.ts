@@ -27,8 +27,10 @@ export type WeaponRule = {
   preferred: string[];
 };
 
-/** 무기종별 꼭 필요한 스킬 (사용자 규칙). 다른 무기도 여기에 더하면 된다 */
+/** 무기종별 꼭 필요한 스킬 (사용자 규칙 2026-12-18: 나머지 무기는 꼭 필요한 스킬 없음). 다른 무기도 여기에 더하면 된다 */
 const REQUIRED: Partial<Record<WeaponKind, { name: string; level: number }[]>> = {
+  "great-sword": [{ name: "집중", level: 3 }],
+  hammer: [{ name: "집중", level: 3 }],
   gunlance: [
     { name: "포술", level: 3 },
     { name: "포탄 장전", level: 2 },
