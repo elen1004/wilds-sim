@@ -84,4 +84,43 @@ describe("장착 위치 안내", () => {
     expect(text).toContain("11번째 줄 (2번 칸): 빈 칸 → **역습주【2】**: 목록(정렬 기본) **1페이지 2번째** 줄");
     expect(text).not.toContain("10번째 줄");
   });
+  it("빼 오기가 많으면 먼저 모두 해제를 권한다 (고른 장비끼리 장식주를 주고받을 때)", () => {
+    // 머리·몸통에 서로의 장식주가 끼워져 있고 재고는 없음 → 줄마다 바꾸면 빼 오기 확인이 2번, 모두 해제하면 바로 채움
+    const box = {
+      format: "wilds-sim-box" as const, dumpedAt: "t",
+      decorations: [
+        { id: 1, nameKo: "공격주【1】", free: 0, inUse: 1, sortId: 1 },
+        { id: 2, nameKo: "간파주【1】", free: 0, inUse: 1, sortId: 2 },
+      ],
+      items: [
+        { box: 10, kind: "armor" as const, part: "head", nameKo: "투구", sortId: 5, decorations: [2, -1, -1] },
+        { box: 11, kind: "armor" as const, part: "chest", nameKo: "갑옷", sortId: 6, decorations: [1, -1, -1] },
+      ],
+    };
+    const sheet = {
+      weapon: null, talisman: null, skills: [], bonuses: [], emptySlots: [], defense: { base: 0, max: 0 }, damage: null, problems: [],
+      armor: [
+        { part: "머리", name: "투구", transcended: false, slots: ["① 공격주【1】"] },
+        { part: "몸통", name: "갑옷", transcended: false, slots: ["① 간파주【1】"] },
+      ],
+    };
+    const g = makeGuide({ name: "t", favorite: false, sheet, build: {} as never }, box).lines.join("\n");
+    expect(g).toContain("먼저 모두 해제");
+    expect(g).not.toContain("빼 오기");
+    expect(g).toContain("7번째 줄 (1번 칸): 빈 칸 → **공격주【1】**");
+  });
+  it("같은 장식주는 몰아 넣는 순서를 따로 적는다", () => {
+    const box = {
+      format: "wilds-sim-box" as const, dumpedAt: "t",
+      decorations: [{ id: 1, nameKo: "공격주【1】", free: 3, inUse: 0, sortId: 1 }],
+      items: [{ box: 10, kind: "armor" as const, part: "head", nameKo: "투구", sortId: 5, decorations: [-1, -1, -1] }],
+    };
+    const sheet = {
+      weapon: null, talisman: null, skills: [], bonuses: [], emptySlots: [], defense: { base: 0, max: 0 }, damage: null, problems: [],
+      armor: [{ part: "머리", name: "투구", transcended: false, slots: ["① 공격주【1】", "① 공격주【1】"] }],
+    };
+    const g = makeGuide({ name: "t", favorite: false, sheet, build: {} as never }, box).lines.join("\n");
+    expect(g).toContain("빠른 순서: 같은 장식주 몰아 넣기");
+    expect(g).toContain("**공격주【1】** ×2: 7번째, 8번째 줄");
+  });
 });
