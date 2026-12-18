@@ -10,6 +10,7 @@ import { Talismans } from "./ui/Talismans.tsx";
 import { IncomingCard, ProfileBar } from "./ui/ProfileBar.tsx";
 import type { Incoming } from "./ui/ProfileBar.tsx";
 import { useProfiles } from "./ui/useProfiles.ts";
+import { SyncBar } from "./ui/SyncBar.tsx";
 import { usePersistentState } from "./ui/usePersistentState.ts";
 
 export function App() {
@@ -85,6 +86,7 @@ function Main({ ix }: { ix: GameIndex }) {
   return (
     <>
       <ProfileBar api={api} onIncoming={setIncoming} />
+      <SyncBar />
       {linkError && (
         <p className="problems">
           {linkError}{" "}
