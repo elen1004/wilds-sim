@@ -6,7 +6,7 @@ import type { OwnedTalisman } from "../data/talismans.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import { makeIndex, summarize } from "./build.ts";
 import type { DamageSettings, WeaponStats } from "./damage.ts";
-import { CONDITIONS, ELEMENT_PER_MOTION, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, elementRateOf, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
+import { CONDITIONS, DEFAULT_SHELL_SHARE, ELEMENT_PER_MOTION, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, elementRateOf, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
 import { loadSolver } from "./highs.ts";
 import type { SearchInput, Solver } from "./search.ts";
 import { checkHit, search } from "./search.ts";
@@ -34,6 +34,23 @@ const plain: WeaponStats = {
 const exact: DamageSettings = { ...defaultDamageSettings(), weakPoint: 1, wound: 0, charmAttack: 0, mealAttack: 0 };
 
 describe("대미지 공식", () => {
+  it("건랜스 포격: 공격력만 타고 회심·슈퍼회심은 무관 (사용자 규칙 2026-12-18)", () => {
+    const gl: WeaponStats = { ...plain, kind: "gunlance" };
+    const all = { ...exact, shellShare: 1 };
+    const a = damageFromLevels(di, gl, levels({ 포술: 3 }), all);
+    const crit = damageFromLevels(di, gl, levels({ 포술: 3, 간파: 5, 슈퍼회심: 5 }), all);
+    expect(crit.hit).toBeCloseTo(a.hit, 9); // 포격만이면 회심 스킬은 0
+    const atk = damageFromLevels(di, gl, levels({ 포술: 3, 역습: 3 }), { ...all, uptime: { counter: 1 } });
+    expect(atk.hit / a.hit).toBeCloseTo(atk.attack / a.attack, 9); // 공격력만큼 그대로 오른다
+    // 포격 비중 0 이면 예전 계산(칼날)과 같고, 기본 비중은 건랜스만 0.5
+    const blade = damageFromLevels(di, gl, levels({ 포술: 3, 간파: 5 }), { ...exact, shellShare: 0 });
+    expect(blade.hit).toBeCloseTo(blade.blade, 9);
+    expect(DEFAULT_SHELL_SHARE.gunlance).toBe(0.5);
+    expect(damageFromLevels(di, plain, levels({}), exact).shellShare).toBe(0);
+    // 포격 1발 크기 = 회심 없는 하양 예리도 1타 (포술 3 기준)
+    expect(a.shell).toBeCloseTo((a.attack * 1.32 * 30 * 60) / 10000, 9);
+  });
+
   it("흑식룡의 힘Ⅰ: 광룡증 극복 뒤 회심률 +15, 공격력 그대로 (수련장 2차 로그)", () => {
     const s = { ...exact, uptime: { overcome: 1 } };
     const r = damageFromLevels(di, plain, levels({ "흑식룡의 힘": 1 }), s);
@@ -286,5 +303,21 @@ describe("무기종 규칙", () => {
     expect(lv("포술")).toBeGreaterThanOrEqual(3);
     expect(lv("포탄 장전")).toBeGreaterThanOrEqual(2);
     expect(lv("공격")).toBeGreaterThanOrEqual(3);
+  }, 60_000);
+
+  it("건랜스는 포격 비중만큼 회심 스킬 대신 공격력 스킬을 고른다", () => {
+    const w = ix.weapon.get(wid("아티아 건랜스 (R8)"))!;
+    const weapon = weaponStats(w, { attack: 250, affinity: 5, element: { type: "fire", value: 300 } });
+    const best = (shellShare: number) => {
+      const h = search({ ix, weaponId: w.id, talismans: [], transcended: [], required: [], damage: { weapon, settings: { ...defaultDamageSettings(), shellShare } }, limit: 1 }, solve).hits[0];
+      const summary = summarize(h.build, ix);
+      return (n: string) => summary.skills.find((s) => s.skillId === sid(n))?.level ?? 0;
+    };
+    const blade = best(0);
+    expect(blade("슈퍼회심")).toBeGreaterThan(0); // 포격을 안 보면 회심 스킬이 들어감
+    const shell = best(0.5);
+    expect(shell("슈퍼회심")).toBe(0);
+    expect(shell("역습")).toBe(3);
+    expect(shell("완전 충전")).toBeGreaterThan(blade("완전 충전"));
   }, 60_000);
 });

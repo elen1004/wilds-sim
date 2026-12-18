@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import type { BuildSummary, GameIndex } from "../core/build.ts";
 import type { Condition, DamageResult, DamageSettings, SharpColor, WeaponStats } from "../core/damage.ts";
 import {
-  CONDITIONS, DEFAULT_MOTION, MELEE, SHARP_COLORS, SHARP_KO, alwaysOnSettings, damageOfSummary, defaultDamageSettings, elementRateOf, displayFactor, uptimeOf, weaponStats,
+  CONDITIONS, DEFAULT_MOTION, MELEE, SHARP_COLORS, SHARP_KO, alwaysOnSettings, damageOfSummary, defaultDamageSettings, elementRateOf, displayFactor, shellShareOf, uptimeOf, weaponStats,
 } from "../core/damage.ts";
 import type { Profile } from "../core/profile.ts";
 import { usePersistentState } from "./usePersistentState.ts";
@@ -85,6 +85,11 @@ function DamageView({ r, w }: { r: DamageResult; w: WeaponStats }) {
         {r.element > 0 && <span>속성값 {fmt(r.element)}</span>}
         {r.sharpness && <span>예리도 {SHARP_KO[r.sharpness]}</span>}
       </div>
+      {r.shellShare > 0 && (
+        <p className="small muted">
+          포격 비중 {pct(r.shellShare)}: 칼날 1타 {fmt(r.blade)} · 포격 1발 {fmt(r.shell)}. 포격은 공격력만 타고 회심·슈퍼회심·예리도·육질의 영향을 받지 않아서, 회심 스킬보다 공격력 스킬(역습·공격적인 방어·완전 충전·앙심)이 더 값어치 있게 계산돼요.
+        </p>
+      )}
       {r.notCounted.length > 0 && <p className="small warn">계산에 넣지 않은 스킬: {r.notCounted.join(", ")} (게임 수치를 확실히 몰라서)</p>}
       <p className="muted small">스킬 수치는 게임 데이터에서 가져왔어요. 공식은 커뮤니티에서 쓰는 기댓값 공식이라 참고치로 봐 주세요.</p>
     </>
@@ -123,7 +128,7 @@ export function DamageSettingsEditor({
         </>
       )}
       <button type="button" className="link small" onClick={() => setOpen((o) => !o)}>
-        {open ? "계산 가정 접기" : "계산 가정 바꾸기 (약점 비율·육질·모션값·예리도·부적·식사)"}
+        {open ? "계산 가정 접기" : "계산 가정 바꾸기 (약점 비율·육질·모션값·포격 비중·예리도·부적·식사)"}
       </button>
       {open && (
         <div className="assumptions small">
@@ -168,6 +173,13 @@ export function DamageSettingsEditor({
             />
             <span className="muted"> 비우면 게임 기술 데이터의 "모션값 대비 속성 배율"로 맞춰요 (쌍검처럼 약하게 여러 번 때리는 무기일수록 속성 비중이 커요). 기술 하나를 계산하려면 모션값과 함께 그 기술의 배율(예: 랜스 찌르기 1.2)을 넣으세요</span>
           </label>
+          {kind && shellShareOf(defaultDamageSettings(), kind) > 0 && (
+            <label className="uptime">
+              <span>포격 비중 (전체 대미지 중 포격 몫, 회심 무관)</span>
+              <input type="range" min={0} max={100} step={5} value={Math.round(shellShareOf(settings, kind) * 100)} onChange={(e) => edit({ shellShare: Number(e.target.value) / 100 })} />
+              <span className="num">{pct(shellShareOf(settings, kind))}</span>
+            </label>
+          )}
           <label className="num-row">
             예리도{" "}
             <select value={settings.sharpness} onChange={(e) => edit({ sharpness: e.target.value as "auto" | SharpColor })}>
