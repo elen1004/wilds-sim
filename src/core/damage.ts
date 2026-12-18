@@ -52,11 +52,11 @@ export function elementRateOf(settings: DamageSettings, kind: WeaponKind): numbe
 }
 
 /**
- * 무기종별 기본 "포격 비중" (전체 대미지 중 포격 몫, 가정치). 건랜스만 0.5.
+ * 무기종별 기본 "포격 비중" (전체 대미지 중 포격 몫, 가정치). 건랜스만 0.6 (수련장 풀콤보 실측 포격 몫 56~58%, 2026-12-18).
  * 포격은 공격력만 타고 회심·슈퍼회심의 영향을 받지 않아서(사용자 경험 규칙 2026-12-18),
  * 비중이 클수록 혼신·간파 같은 회심 스킬보다 역습·공격적인 방어·완전 충전·앙심 같은 공격력 스킬이 유리해진다.
  */
-export const DEFAULT_SHELL_SHARE: Partial<Record<WeaponKind, number>> = { gunlance: 0.5 };
+export const DEFAULT_SHELL_SHARE: Partial<Record<WeaponKind, number>> = { gunlance: 0.6 };
 
 /** 포격 비중. 직접 넣은 값 > 무기종 기본값 > 0. 포격이 없는 무기는 늘 0 */
 export function shellShareOf(settings: DamageSettings, kind: WeaponKind): number {
@@ -357,10 +357,10 @@ export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<st
   const efe = element * elemSharp;
   const motion = settings.motion ?? DEFAULT_MOTION[w.kind];
   const blade = (efr * motion * settings.rawHitzone) / 10000 + (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
-  // 포격 1발: 공격력 × 포술 배율만 탄다 (회심·예리도 없음). 비중이 "대미지 몫"이 되도록 크기는
-  // 회심 없이 하양 예리도로 같은 모션값·육질을 때린 1타에 맞춘다 (포술 3 = 1.3배를 기준 1로)
+  // 포격 1발: 공격력 × 모션값만 탄다. 회심·예리도·육질 모두 무관 (수련장 로그: 육질·예리도 배율 1.0,
+  // 94발 중 회심 0, 대미지 = 공격적인 방어까지 넣은 공격력 × 모션값). 포술 3 = 1.3배를 기준 1로 둔다
   const share = shellShareOf(settings, w.kind);
-  const shell = share > 0 ? (attack * (m.shellMul / SHELL_REF_MUL) * RAW_SHARP.white * motion * settings.rawHitzone) / 10000 : 0;
+  const shell = share > 0 ? (attack * (m.shellMul / SHELL_REF_MUL) * motion) / 100 : 0;
   const hit = (1 - share) * blade + share * shell;
   return { hit, blade, shell, shellShare: share, efr, efe, attack, affinity, critMul: m.critMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
 }

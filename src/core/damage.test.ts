@@ -42,13 +42,13 @@ describe("대미지 공식", () => {
     expect(crit.hit).toBeCloseTo(a.hit, 9); // 포격만이면 회심 스킬은 0
     const atk = damageFromLevels(di, gl, levels({ 포술: 3, 역습: 3 }), { ...all, uptime: { counter: 1 } });
     expect(atk.hit / a.hit).toBeCloseTo(atk.attack / a.attack, 9); // 공격력만큼 그대로 오른다
-    // 포격 비중 0 이면 예전 계산(칼날)과 같고, 기본 비중은 건랜스만 0.5
+    // 포격 비중 0 이면 예전 계산(칼날)과 같고, 기본 비중은 건랜스만 0.6
     const blade = damageFromLevels(di, gl, levels({ 포술: 3, 간파: 5 }), { ...exact, shellShare: 0 });
     expect(blade.hit).toBeCloseTo(blade.blade, 9);
-    expect(DEFAULT_SHELL_SHARE.gunlance).toBe(0.5);
+    expect(DEFAULT_SHELL_SHARE.gunlance).toBe(0.6);
     expect(damageFromLevels(di, plain, levels({}), exact).shellShare).toBe(0);
-    // 포격 1발 크기 = 회심 없는 하양 예리도 1타 (포술 3 기준)
-    expect(a.shell).toBeCloseTo((a.attack * 1.32 * 30 * 60) / 10000, 9);
+    // 포격 1발 = 공격력 × 모션값 (예리도·육질 무관, 포술 3 기준) — 수련장 로그 2026-12-18
+    expect(a.shell).toBeCloseTo((a.attack * 30) / 100, 9);
   });
 
   it("흑식룡의 힘Ⅰ: 광룡증 극복 뒤 회심률 +15, 공격력 그대로 (수련장 2차 로그)", () => {
@@ -316,6 +316,10 @@ describe("무기종 규칙", () => {
     const blade = best(0);
     expect(blade("슈퍼회심")).toBeGreaterThan(0); // 포격을 안 보면 회심 스킬이 들어감
     const shell = best(0.5);
+    const d = best(DEFAULT_SHELL_SHARE.gunlance!);
+    // 기본 비중(수련장 실측 0.6)에선 슈퍼회심·간파·약점 특효 없이 역습·앙심·완전 충전 쪽 (2026-12-18 기준 혼신 2는 남음)
+    for (const n of ["슈퍼회심", "간파", "약점 특효"]) expect(d(n)).toBe(0);
+    expect(d("역습")).toBe(3);
     expect(shell("슈퍼회심")).toBe(0);
     expect(shell("역습")).toBe(3);
     expect(shell("완전 충전")).toBeGreaterThan(blade("완전 충전"));
