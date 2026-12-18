@@ -15,7 +15,7 @@
 // 문제를 작게 만들려고, 원하는 스킬·슬롯·방어력이 모두 같거나 낮은(지배되는) 방어구·호석은 미리 뺀다.
 // 결과는 build.ts 의 summarize() 로 다시 계산해서 조건을 만족하는지 확인한다.
 
-import type { ArmorPart, ArmorPiece, Decoration, SkillLevel } from "../data/schema.ts";
+import type { ArmorPart, ArmorPiece, Decoration, SkillLevel, WeaponKind } from "../data/schema.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import type { OwnedTalisman, SlotKind } from "../data/talismans.ts";
 import type { Build, DecoList, GameIndex, WeaponBonus } from "./build.ts";
@@ -26,6 +26,7 @@ import type { ResKey } from "./resist.ts";
 import { resistOfSummary, resistScore, resistSkills } from "./resist.ts";
 import type { PoolIndex } from "./talismanPool.ts";
 import { rarityForRequirement, slotsCover } from "./talismanPool.ts";
+import { weaponRule } from "./weaponRules.ts";
 
 export type Requirement = { skillId: number; level: number };
 
@@ -154,10 +155,33 @@ type ModelOptions = {
 
 export type VirtualTalisman = { skills: SkillLevel[]; slots: { kind: SlotKind; size: number }[]; strength: number };
 
+function weaponKindOf(input: SearchInput): WeaponKind | null {
+  return input.damage?.weapon.kind ?? (input.weaponId !== null ? (input.ix.weapon.get(input.weaponId)?.kind ?? null) : null);
+}
+
+/** 무기종 규칙(weaponRules.ts)의 스킬 이름 → 스킬 id */
+function skillIdsByName(ix: GameIndex, names: string[]): number[] {
+  return ix.data.skills.filter((s) => names.includes(s.name.ko)).map((s) => s.id);
+}
+
+/** 무기종 때문에 자동으로 들어가는 필수 스킬 (예: 건랜스 포술 3·포탄 장전 2) */
+export function weaponRequirements(ix: GameIndex, kind: WeaponKind | null): Requirement[] {
+  return weaponRule(kind).required.flatMap((r) => {
+    const s = ix.data.skills.find((x) => x.name.ko === r.name);
+    return s ? [{ skillId: s.id, level: r.level }] : [];
+  });
+}
+
 function needsFor(input: SearchInput): Need[] {
   const { ix } = input;
   const out: Need[] = [];
-  for (const r of input.required) {
+  const all = [...input.required];
+  for (const r of weaponRequirements(ix, weaponKindOf(input))) {
+    const i = all.findIndex((x) => x.skillId === r.skillId);
+    if (i < 0) all.push(r);
+    else if (all[i].level < r.level) all[i] = r;
+  }
+  for (const r of all) {
     const s = ix.skill.get(r.skillId);
     if (!s || r.level <= 0) continue;
     out.push({ skillId: r.skillId, level: Math.min(r.level, s.maxLevel), bonus: s.kind === "set" || s.kind === "group" });
@@ -223,8 +247,16 @@ function candidates(input: SearchInput, needs: Need[]) {
   const decoContrib = new Map(relevantDecos.map((d) => [d.id, contribution(needs, d.skills)]));
   const decoBetter = (a: Decoration, b: Decoration) =>
     a.kind === b.kind && a.slot <= b.slot && decoContrib.get(a.id)!.every((v, i) => v >= decoContrib.get(b.id)![i]);
+  // 원하는 스킬을 똑같이 주는 장식주끼리는 덤 스킬로 고른다: 무기에 쓸모 있는 것(명검·장인) > 없음 > 효과 없는 것(태도의 수세 등)
+  const rule = weaponRule(weaponKindOf(input));
+  const preferred = new Set(skillIdsByName(ix, rule.preferred));
+  const useless = new Set(skillIdsByName(ix, rule.useless));
+  const extraScore = (d: Decoration) =>
+    sum(d.skills.filter((s) => !needSkills.has(s.skillId)).map((s) => (preferred.has(s.skillId) ? 1 : useless.has(s.skillId) ? -1 : 0)));
+  const tieWins = (o: Decoration, d: Decoration, j: number, i: number) =>
+    extraScore(o) > extraScore(d) || (extraScore(o) === extraScore(d) && (o.slot < d.slot || (o.slot === d.slot && j < i)));
   const decorations = relevantDecos.filter(
-    (d, i) => !relevantDecos.some((o, j) => j !== i && decoBetter(o, d) && (!decoBetter(d, o) || j < i)),
+    (d, i) => !relevantDecos.some((o, j) => j !== i && decoBetter(o, d) && (!decoBetter(d, o) || tieWins(o, d, j, i))),
   );
   return { armor, talismans: pruneDominated(useful), decorations };
 }

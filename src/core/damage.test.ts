@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { GameData } from "../data/schema.ts";
 import type { OwnedTalisman } from "../data/talismans.ts";
+import { ARMOR_PARTS } from "../data/schema.ts";
 import { makeIndex, summarize } from "./build.ts";
 import type { DamageSettings, WeaponStats } from "./damage.ts";
 import { CONDITIONS, ELEMENT_PER_MOTION, damageFromLevels, damageIndex, damageOfSummary, defaultDamageSettings, elementRateOf, levelsByKey, topSharpness, weaponStats } from "./damage.ts";
@@ -177,6 +178,16 @@ describe("대미지 공식", () => {
     expect(damageFromLevels(di, plain, levels({ 전화위복: 3 }), all).element).toBe(0);
   });
 
+  it("공격적인 방어(수세주)는 가드할 수 있는 무기에만 효과", () => {
+    const all = { ...exact, uptime: { guard: 1 } };
+    const on = (kind: WeaponStats["kind"]) => damageFromLevels(di, { ...plain, kind }, levels({ "공격적인 방어": 1 }), all);
+    for (const kind of ["great-sword", "lance", "gunlance", "charge-blade", "sword-shield"] as const) expect(on(kind).attack).toBeGreaterThan(200);
+    for (const kind of ["long-sword", "hammer", "switch-axe", "dual-blades", "light-bowgun"] as const) {
+      expect(on(kind).attack).toBe(200);
+      expect(on(kind).conditions).toEqual([]);
+    }
+  });
+
   it("아티아 속성은 표시값 / 10, 상태 이상은 속성 대미지 아님", () => {
     const w = ix.weapon.get(wid("아티아 쌍검 (R8)"))!;
     expect(weaponStats(w, { attack: 190, affinity: 5, element: { type: "fire", value: 300 } }).element).toEqual({ type: "fire", value: 30 });
@@ -231,5 +242,41 @@ describe("대미지 목표 탐색", () => {
     const best = search({ ...input(), includeCrafted: false, limit: 1 }, solve).hits[0];
     expect(Math.abs(r.entries[0].outcome.damage! - best.damage!) / best.damage!).toBeLessThan(0.002);
     expect(r.entries[0].estimated).toBe(false);
+  }, 60_000);
+});
+
+describe("무기종 규칙", () => {
+  let solve: Solver;
+  beforeAll(async () => {
+    solve = await loadSolver();
+  });
+  const decoSkills = (id: number | null) => (id === null ? [] : ix.decoration.get(id)!.skills.map((s) => s.skillId));
+
+  it("태도 대미지 탐색은 수세(공격적인 방어)가 붙은 장식주를 고르지 않고, 같은 값이면 명검·장인을 고른다", () => {
+    const w = ix.weapon.get(wid("아티아 태도 (R8)"))!;
+    const weapon = weaponStats(w, { attack: 250, affinity: 5, element: { type: "dragon", value: 400 } });
+    const out = search({ ix, weaponId: w.id, talismans: [], transcended: [], required: [], damage: { weapon, settings: defaultDamageSettings() }, limit: 2 }, solve);
+    expect(out.status).toBe("ok");
+    for (const h of out.hits) {
+      const decos = [...h.build.weaponDecorations, ...ARMOR_PARTS.flatMap((p) => h.build.armor[p]?.decorations ?? [])];
+      expect(decos.flatMap(decoSkills)).not.toContain(sid("공격적인 방어"));
+      // 파룡 3 을 주는 3슬롯 장식주는 덤으로 명검이나 장인이 붙은 것
+      for (const d of h.build.weaponDecorations) {
+        if (d === null) continue;
+        const sk = decoSkills(d);
+        if (sk.includes(sid("용속성 공격 강화")) && ix.decoration.get(d)!.slot === 3 && sk.length === 1) throw new Error("덤 없는 파룡주Ⅲ 대신 파룡-명검·장인주가 나와야 함");
+      }
+    }
+  }, 60_000);
+
+  it("건랜스는 포술 3·포탄 장전 2 를 자동으로 넣는다", () => {
+    const w = ix.weapon.get(wid("아티아 건랜스 (R8)"))!;
+    const input: SearchInput = { ix, weaponId: w.id, talismans: [], transcended: [], required: [{ skillId: sid("공격"), level: 3 }], limit: 1 };
+    const hit = search(input, solve).hits[0];
+    const summary = summarize(hit.build, ix);
+    const lv = (n: string) => summary.skills.find((s) => s.skillId === sid(n))?.level ?? 0;
+    expect(lv("포술")).toBeGreaterThanOrEqual(3);
+    expect(lv("포탄 장전")).toBeGreaterThanOrEqual(2);
+    expect(lv("공격")).toBeGreaterThanOrEqual(3);
   }, 60_000);
 });
