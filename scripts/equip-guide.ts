@@ -282,91 +282,126 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
   // 모자라는 것은 남는 재고 → 다른 장비 순으로 가져온다. 안내 순서(화면 위→아래)대로 재고 수를 따라간다.
   lines.push("## 4. 장식주", "");
   lines.push("장비 변경 목록에서 아무 부위에 올리고 → 방향키 오른쪽 = 장식주 편집 화면. 줄 번호는 맨 위부터 셉니다 (무기 1~3, 보조 무기 4~6, 머리 7~9, 몸통 10~12, 팔 13~15, 허리 16~18, 다리 19~21, 호석 22~24 — 빈 칸도 한 줄).", "");
-  const free = new Map<number, number>();
-  for (const d of box.decorations) free.set(d.id, d.free);
-  const chosenBoxes = new Set(chosen.map((c) => c.item.box));
-  const donors = (id: number) =>
-    box.items
-      .filter((i) => !chosenBoxes.has(i.box) && i.decorations.includes(id))
-      .sort((a, b) => (a.equipped !== undefined ? 1 : 0) - (b.equipped !== undefined ? 1 : 0) || a.box - b.box);
-  const taken = new Map<number, number>();
-  let filterNow: string | null = null; // 무기 장식주 목록은 칸을 옮겨도 거르기가 유지된다
-  let allSame = true;
-  const ordered = [...chosen].sort((a, b) => editPart(a.item) - editPart(b.item));
-  for (const c of ordered) {
-    const partIx = editPart(c.item);
-    const n = Math.max(c.want.length, c.item.decorations.length);
-    const nowAt = (s: number) => ((c.item.decorations[s] ?? -1) >= 0 ? decoName(c.item.decorations[s]) : null);
-    const target = assignSlots(Array.from({ length: n }, (_, s) => nowAt(s)), c.want, c.sizes);
-    const steps: string[] = [];
-    for (let s = 0; s < n; s++) {
-      const now = nowAt(s);
-      const want = target[s];
-      if (decoKey(now ?? "") === decoKey(want ?? "")) continue;
-      const row = partIx * 3 + s + 1;
-      const head = `${row}번째 줄 (${s + 1}번 칸): ${now ?? "빈 칸"} → `;
-      if (!want) {
-        steps.push(`${head}목표엔 없음 (그대로 둬도 되고, X로 해제)`);
-        continue;
-      }
-      const d = decoByName.get(decoKey(want));
-      if (!d) {
-        warnings.push(`장식주 ${want}: 가진 게 없음`);
-        steps.push(`${head}**${want}** — 가진 게 없어요`);
-        continue;
-      }
-      const info = game?.deco.get(decoKey(want));
-      const slotSize = decoSize(want) ?? 3;
-      const f = free.get(d.id) ?? 0;
-      let where: string;
-      let filterText = "";
-      if (info?.kind === "weapon" || (!info && partIx === 0)) {
-        const skill = game?.skillOfDeco.get(decoKey(want)) ?? null;
-        const pos = skill && game ? listPos(game.weaponSkills, skill) : null;
-        filterText = skill === filterNow ? `거르기 **${skill}** 그대로` : skill ? `X → 장비 스킬 → **${skill}**${pos ? ` (${pos})` : ""}` : "X → 장비 스킬로 거르기";
-        filterNow = skill;
-        where = `${filterText} → "숫자만 있는" ${want} 줄`;
-      } else {
-        // 방어구 장식주 목록 (정렬 "기본") = 칸 크기 이하 장식주를 큰 것 → 게임 정렬 번호 순, 남는 재고가 있는 것만
-        const slot = c.sizes[s] ?? slotSize;
-        const list = box.decorations
-          .filter((x) => x.nameKo && (free.get(x.id) ?? 0) > 0 && game?.deco.get(decoKey(x.nameKo))?.kind === "armor" && (decoSize(x.nameKo) ?? 9) <= slot)
-          .sort((a, b) => (decoSize(b.nameKo!) ?? 0) - (decoSize(a.nameKo!) ?? 0) || (a.sortId ?? 1e9) - (b.sortId ?? 1e9));
-        const i = list.findIndex((x) => x.id === d.id);
-        const skill = game?.skillOfDeco.get(decoKey(want));
-        where =
-          i >= 0 && game
-            ? `목록(정렬 기본) **${Math.floor(i / 12) + 1}페이지 ${(i % 12) + 1}번째** 줄${i >= 12 && skill ? ` (또는 X → 장비 스킬 → ${skill}${listPos(game.armorSkills, skill) ? ` (${listPos(game.armorSkills, skill)})` : ""} → 맨 위 줄)` : ""}`
-            : `"숫자만 있는" ${want} 줄`;
-      }
-      if (f > 0) {
-        free.set(d.id, f - 1);
-        steps.push(`${head}**${want}**: ${where}`);
-      } else {
-        const used = taken.get(d.id) ?? 0;
-        const donor = donors(d.id)[used];
-        taken.set(d.id, used + 1);
-        if (!donor) {
-          warnings.push(`장식주 ${want}: 재고도 다른 장비에도 없음`);
-          steps.push(`${head}**${want}** — 재고가 없고 빼 올 장비도 없어요`);
+  // 장식주 계획: removeAll 이면 편집 화면에서 R(서브 메뉴) → 모두 해제 한 뒤 처음부터 채운다.
+  // 처음부터 채우는 횟수(+해제 1번)가 줄마다 바꾸는 횟수보다 적을 때만 모두 해제를 권한다 (고른 장비끼리 장식주를 주고받아 빼 오기 확인 창이 줄어드는 경우 등).
+  const planDecos = (removeAll: boolean) => {
+    const free = new Map<number, number>();
+    for (const d of box.decorations) free.set(d.id, d.free);
+    // 모두 해제: 고른 장비(지금 장착한 것)에 낀 장식주가 전부 남는 재고로 돌아간다
+    if (removeAll) for (const c of chosen) for (const id of c.item.decorations) if (id >= 0) free.set(id, (free.get(id) ?? 0) + 1);
+    const chosenBoxes = new Set(chosen.map((c) => c.item.box));
+    const donors = (id: number) =>
+      box.items
+        .filter((i) => !chosenBoxes.has(i.box) && i.decorations.includes(id))
+        .sort((a, b) => (a.equipped !== undefined ? 1 : 0) - (b.equipped !== undefined ? 1 : 0) || a.box - b.box);
+    const taken = new Map<number, number>();
+    let filterNow: string | null = null; // 무기 장식주 목록은 칸을 옮겨도 거르기가 유지된다
+    let changed = 0;
+    const fills: { want: string; row: number; where: string }[] = [];
+    const out: string[] = [];
+    const warns: string[] = [];
+    const ordered = [...chosen].sort((a, b) => editPart(a.item) - editPart(b.item));
+    for (const c of ordered) {
+      const partIx = editPart(c.item);
+      const n = Math.max(c.want.length, c.item.decorations.length);
+      const nowAt = (s: number) => (!removeAll && (c.item.decorations[s] ?? -1) >= 0 ? decoName(c.item.decorations[s]) : null);
+      const target = assignSlots(Array.from({ length: n }, (_, s) => nowAt(s)), c.want, c.sizes);
+      const steps: string[] = [];
+      for (let s = 0; s < n; s++) {
+        const now = nowAt(s);
+        const want = target[s];
+        if (decoKey(now ?? "") === decoKey(want ?? "")) continue;
+        const row = partIx * 3 + s + 1;
+        const head = `${row}번째 줄 (${s + 1}번 칸): ${now ?? "빈 칸"} → `;
+        if (!want) {
+          steps.push(`${head}목표엔 없음 (그대로 둬도 되고, X로 해제)`);
+          continue;
+        }
+        const d = decoByName.get(decoKey(want));
+        if (!d) {
+          warns.push(`장식주 ${want}: 가진 게 없음`);
+          steps.push(`${head}**${want}** — 가진 게 없어요`);
+          continue;
+        }
+        const info = game?.deco.get(decoKey(want));
+        const slotSize = decoSize(want) ?? 3;
+        const f = free.get(d.id) ?? 0;
+        let where: string;
+        let filterText = "";
+        if (info?.kind === "weapon" || (!info && partIx === 0)) {
+          const skill = game?.skillOfDeco.get(decoKey(want)) ?? null;
+          const pos = skill && game ? listPos(game.weaponSkills, skill) : null;
+          filterText = skill === filterNow ? `거르기 **${skill}** 그대로` : skill ? `X → 장비 스킬 → **${skill}**${pos ? ` (${pos})` : ""}` : "X → 장비 스킬로 거르기";
+          filterNow = skill;
+          where = `${filterText} → "숫자만 있는" ${want} 줄`;
         } else {
-          const from = donor.kind === "armor" ? `${PART_KO[donor.part!] ?? ""} ${donor.nameKo}` : donor.kind === "talisman" ? "호석" : `${donor.nameKo}`;
-          const filter = filterText ? `${filterText} → ` : `X → 장비 스킬 → ${game?.skillOfDeco.get(decoKey(want)) ?? "스킬"} 로 거른 뒤 `;
-          steps.push(`${head}**${want}**: ${filter}"장착 중인 장비: ${from}" 줄에서 빼 오기 (줄에 올리면 화면 아래에 장비 이름이 나와요)${donor.equipped !== undefined ? " — 지금 장착 중인 장비라 주의" : ""}`);
+          // 방어구 장식주 목록 (정렬 "기본") = 칸 크기 이하 장식주를 큰 것 → 게임 정렬 번호 순, 남는 재고가 있는 것만
+          const slot = c.sizes[s] ?? slotSize;
+          const list = box.decorations
+            .filter((x) => x.nameKo && (free.get(x.id) ?? 0) > 0 && game?.deco.get(decoKey(x.nameKo))?.kind === "armor" && (decoSize(x.nameKo) ?? 9) <= slot)
+            .sort((a, b) => (decoSize(b.nameKo!) ?? 0) - (decoSize(a.nameKo!) ?? 0) || (a.sortId ?? 1e9) - (b.sortId ?? 1e9));
+          const i = list.findIndex((x) => x.id === d.id);
+          const skill = game?.skillOfDeco.get(decoKey(want));
+          where =
+            i >= 0 && game
+              ? `목록(정렬 기본) **${Math.floor(i / 12) + 1}페이지 ${(i % 12) + 1}번째** 줄${i >= 12 && skill ? ` (또는 X → 장비 스킬 → ${skill}${listPos(game.armorSkills, skill) ? ` (${listPos(game.armorSkills, skill)})` : ""} → 맨 위 줄)` : ""}`
+              : `"숫자만 있는" ${want} 줄`;
+        }
+        if (f > 0) {
+          free.set(d.id, f - 1);
+          steps.push(`${head}**${want}**: ${where}`);
+          fills.push({ want, row, where });
+        } else {
+          const used = taken.get(d.id) ?? 0;
+          const donor = donors(d.id)[used];
+          taken.set(d.id, used + 1);
+          if (!donor) {
+            warns.push(`장식주 ${want}: 재고도 다른 장비에도 없음`);
+            steps.push(`${head}**${want}** — 재고가 없고 빼 올 장비도 없어요`);
+          } else {
+            const from = donor.kind === "armor" ? `${PART_KO[donor.part!] ?? ""} ${donor.nameKo}` : donor.kind === "talisman" ? "호석" : `${donor.nameKo}`;
+            const filter = filterText ? `${filterText} → ` : `X → 장비 스킬 → ${game?.skillOfDeco.get(decoKey(want)) ?? "스킬"} 로 거른 뒤 `;
+            steps.push(`${head}**${want}**: ${filter}"장착 중인 장비: ${from}" 줄에서 빼 오기 (줄에 올리면 화면 아래에 장비 이름이 나와요)${donor.equipped !== undefined ? " — 지금 장착 중인 장비라 주의" : ""}`);
+          }
+        }
+        if (now) {
+          const old = decoByName.get(decoKey(now));
+          if (old) free.set(old.id, (free.get(old.id) ?? 0) + 1);
         }
       }
-      if (now) {
-        const old = decoByName.get(decoKey(now));
-        if (old) free.set(old.id, (free.get(old.id) ?? 0) + 1);
+      if (!steps.length) {
+        out.push(`- ${c.label}: 그대로`);
+        continue;
       }
+      changed += steps.length;
+      out.push(`- **${c.label}**`, ...steps.map((x) => `  - ${x}`));
     }
-    if (!steps.length) {
-      lines.push(`- ${c.label}: 그대로`);
-      continue;
-    }
-    allSame = false;
-    lines.push(`- **${c.label}**`, ...steps.map((x) => `  - ${x}`));
+    return { out, changed, warns, fills };
+  };
+  const keep = planDecos(false);
+  const fresh = planDecos(true);
+  // 비용 = 채울 칸 수 + 빼 오기(확인 창) 수, 모두 해제는 +1 (R → 해제 → 확인)
+  const cost = (p: { out: string[] }) => p.out.filter((l) => l.startsWith("  - ") && !l.includes("목표엔 없음")).length + p.out.filter((l) => l.includes("빼 오기")).length;
+  // 고른 장비끼리 장식주를 주고받아야 하면 줄마다 바꾸기로는 재고가 모자라 보이니, 그때도 모두 해제
+  const useAll = keep.changed > 0 && (fresh.warns.length < keep.warns.length || (fresh.warns.length === keep.warns.length && cost(fresh) + 1 < cost(keep)));
+  const plan = useAll ? fresh : keep;
+  if (useAll) lines.push(`**먼저 모두 해제**: 장식주 편집 화면에서 R(서브 메뉴) → 장식품 모두 해제. 바꿀 칸이 ${keep.changed}개라 빈 칸 ${fresh.changed}개를 처음부터 채우는 게 빨라요.`, "");
+  lines.push(...plan.out);
+  // 같은 장식주는 목록 위치(거르기)가 같으니 몰아서 넣고, 다 넣은 뒤 한 번만 확인 (2026-12-18 사용자 제안)
+  const groups = new Map<string, { rows: number[]; where: string }>();
+  for (const f of plan.fills) {
+    const g = groups.get(f.want);
+    if (g) g.rows.push(f.row);
+    else groups.set(f.want, { rows: [f.row], where: f.where });
   }
+  if ([...groups.values()].some((g) => g.rows.length > 1)) {
+    lines.push("", "### 빠른 순서: 같은 장식주 몰아 넣기", "", "많이 넣는 것부터, 같은 장식주는 줄만 바꿔 가며 연달아 넣고 마지막에 한 번만 확인하세요. 재고에서 넣는 것만 적었어요(빼 오기는 위 목록대로).", "");
+    for (const [want, g] of [...groups.entries()].sort((a, b) => b[1].rows.length - a[1].rows.length)) {
+      lines.push(`- **${want}** ×${g.rows.length}: ${g.rows.map((r) => `${r}번째`).join(", ")} 줄 — ${g.where}`);
+    }
+  }
+  warnings.push(...plan.warns);
+  const allSame = plan.changed === 0;
   if (allSame) lines.push("", "장식주는 모두 이미 맞게 끼워져 있어요.");
   if (warnings.length) lines.push("", "## 확인할 것", "", ...warnings.map((w) => `- ${w}`));
   return { lines, warnings };
