@@ -17,6 +17,7 @@ import { Picker } from "./Picker.tsx";
 import { getSearchClient } from "./searchClient.ts";
 import type { WeaponRanking } from "../core/weaponRank.ts";
 import { WEAPON_KIND_LABEL } from "./labels.ts";
+import { weaponRule } from "../core/weaponRules.ts";
 import { WeaponRankView } from "./WeaponRank.tsx";
 import { useSavedBuilds } from "./SavedBuilds.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
@@ -227,6 +228,11 @@ export function Search({ ix, profile, goBuilder }: Props) {
           </button>
         </div>
         <RequirementList ix={ix} required={settings.required} onChange={(required) => update((s) => ({ ...s, required }))} />
+        {weaponRule(builderKind).required.length > 0 && (
+          <p className="note">
+            {WEAPON_KIND_LABEL[builderKind!]}은 {weaponRule(builderKind).required.map((r) => `${r.name} ${r.level}`).join(" · ")}을(를) 자동으로 넣고 찾아요.
+          </p>
+        )}
 
         <h3>목표</h3>
         <div className="objective small">

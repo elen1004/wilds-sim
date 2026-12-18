@@ -13,6 +13,7 @@
 import type { Sharpness, SkillLevel, Weapon, WeaponKind } from "../data/schema.ts";
 import type { BuildSummary, GameIndex } from "./build.ts";
 import type { ElementType } from "./profile.ts";
+import { GUARD_WEAPONS } from "./weaponRules.ts";
 
 // ---------------- 설정 ----------------
 
@@ -128,7 +129,7 @@ type Mods = {
 
 type Ctx = { settings: DamageSettings; kind: WeaponKind; element: ElementType | null; levels: Map<string, number> };
 /** v = 그 레벨의 게임 수치 4개 */
-type Effect = { label?: string; condition?: Condition; apply: (m: Mods, v: number[], u: number, ctx: Ctx) => void };
+type Effect = { label?: string; condition?: Condition; canApply?: (kind: WeaponKind) => boolean; apply: (m: Mods, v: number[], u: number, ctx: Ctx) => void };
 
 /** 전화위복에서 속성 배율이 큰 쪽(데이터 1번째 값)을 쓰는 무기군: 중량·단발/차지 비중이 큰 무기.
  *  나머지(한손검·쌍검·태도·랜스·조충곤·활·보우건)는 2번째 값. 사용자가 찾은 무기군 구분 (2026-12-16) */
@@ -165,8 +166,12 @@ const EFFECTS: Record<string, Effect> = {
   // 혼신: [회심률],  힘의 해방: [회심률, 스태미나]
   HunterSkill_064: { condition: "stamina", apply: (m, v, u) => { m.affinity += v[0] * u; } },
   HunterSkill_063: { condition: "latent", apply: (m, v, u) => { m.affinity += v[0] * u; } },
-  // 공격적인 방어: [배율%]
-  HunterSkill_028: { condition: "guard", apply: (m, v, u) => { m.attackMul *= 1 + (v[0] / 100 - 1) * u; } },
+  // 공격적인 방어: [배율%] — 가드할 수 없는 무기(태도·해머·쌍검 등)는 효과 없음
+  HunterSkill_028: {
+    condition: "guard",
+    canApply: (kind) => GUARD_WEAPONS.has(kind),
+    apply: (m, v, u) => { m.attackMul *= 1 + (v[0] / 100 - 1) * u; },
+  },
   // 공세: [공격, 회심률]
   HunterSkill_111: { condition: "foray", apply: (m, v, u) => { m.attackAdd += v[0] * u; m.affinity += v[1] * u; } },
   // 발도술【기】: [회심률]
@@ -305,6 +310,7 @@ export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<st
       if (name && NOT_COUNTED.has(name)) notCounted.push(name);
       continue;
     }
+    if (e.canApply && !e.canApply(w.kind)) continue;
     const u = e.condition ? uptimeOf(settings, e.condition) : 1;
     if (e.condition && !conditions.includes(e.condition)) conditions.push(e.condition);
     e.apply(m, values, u, ctx);
