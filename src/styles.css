@@ -131,6 +131,8 @@ input:not([type="checkbox"]), textarea { background: var(--panel-2); border: 1px
 .profile-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .profile-actions .file-button { margin-left: 0; }
 .profile-bar .note, .link-text { flex-basis: 100%; }
+.sync-bar { margin: -6px 0 10px; }
+.sync-bar .bad { color: var(--bad); }
 .link-text { width: 100%; font-size: 0.8rem; word-break: break-all; }
 .incoming { margin-bottom: 12px; border-color: var(--accent); }
 .incoming p { margin: 6px 0 10px; }

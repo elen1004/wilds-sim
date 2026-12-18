@@ -14,6 +14,8 @@ export type SavedBuild = {
   savedAt: string;
   /** 이름·즐겨찾기 말고 장비를 다시 덮어쓴 시각 */
   updatedAt?: string;
+  /** 이름·즐겨찾기를 포함해 마지막으로 바꾼 시각 (컴퓨터 사이 동기화에서 최근 것을 고르는 기준) */
+  touchedAt?: string;
 };
 
 export const SAVED_NAME_MAX = 40;
@@ -53,7 +55,11 @@ export function addSaved(list: SavedBuild[], profileId: string, build: Build, na
 
 /** 저장한 세팅의 장비를 지금 빌더 장비로 바꾼다 (이름·즐겨찾기는 그대로) */
 export function overwriteSaved(list: SavedBuild[], id: string, build: Build): SavedBuild[] {
-  return list.map((s) => (s.id === id ? { ...s, build: structuredClone(build), updatedAt: new Date().toISOString() } : s));
+  return list.map((s) => {
+    if (s.id !== id) return s;
+    const now = new Date().toISOString();
+    return { ...s, build: structuredClone(build), updatedAt: now, touchedAt: now };
+  });
 }
 
 export function renameSaved(list: SavedBuild[], id: string, name: string): SavedBuild[] {
@@ -61,11 +67,11 @@ export function renameSaved(list: SavedBuild[], id: string, name: string): Saved
   const clean = cleanSavedName(name);
   if (!target || !clean || clean === target.name) return list;
   const others = list.filter((s) => s.profileId === target.profileId && s.id !== id);
-  return list.map((s) => (s.id === id ? { ...s, name: uniqueSavedName(clean, others) } : s));
+  return list.map((s) => (s.id === id ? { ...s, name: uniqueSavedName(clean, others), touchedAt: new Date().toISOString() } : s));
 }
 
 export function toggleFavorite(list: SavedBuild[], id: string): SavedBuild[] {
-  return list.map((s) => (s.id === id ? { ...s, favorite: !s.favorite } : s));
+  return list.map((s) => (s.id === id ? { ...s, favorite: !s.favorite, touchedAt: new Date().toISOString() } : s));
 }
 
 export function removeSaved(list: SavedBuild[], id: string): SavedBuild[] {

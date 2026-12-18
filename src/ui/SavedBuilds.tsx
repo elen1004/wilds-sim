@@ -17,6 +17,7 @@ import { applyProfile } from "./Builder.tsx";
 import { canPickFolder, downloadText, forgetFolder, pickFolder, savedFolder, writeToFolder } from "./exportFolder.ts";
 import { resolveWeapon, useDamageSettings } from "./Damage.tsx";
 import { usePersistentState } from "./usePersistentState.ts";
+import { recordDeletion } from "./sync.ts";
 
 export const SAVED_KEY = "wildssim.savedBuilds.v1";
 
@@ -35,7 +36,10 @@ export function useSavedBuilds(ix: GameIndex) {
     overwrite: (id: string, build: Build) => set((l) => overwriteSaved(l, id, build)),
     rename: (id: string, name: string) => set((l) => renameSaved(l, id, name)),
     toggleFavorite: (id: string) => set((l) => toggleFavorite(l, id)),
-    remove: (id: string) => set((l) => removeSaved(l, id)),
+    remove: (id: string) => {
+      recordDeletion(id);
+      set((l) => removeSaved(l, id));
+    },
     /** 내보낸 파일의 세팅을 더한다. 같은 장비는 건너뛴다 */
     importMany: (profileId: string, incoming: Parameters<typeof mergeImported>[2]) => {
       const res = mergeImported(list, profileId, incoming, ix);

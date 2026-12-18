@@ -3,8 +3,9 @@ import type { OwnedTalisman } from "../data/talismans.ts";
 import type { Profile, ProfileStore } from "../core/profile.ts";
 import { initialStore, newProfile, repairStore, upsertProfile } from "../core/profile.ts";
 import { usePersistentState } from "./usePersistentState.ts";
+import { PROFILES_KEY, recordDeletion } from "./sync.ts";
 
-const STORE_KEY = "wildssim.profiles.v1";
+const STORE_KEY = PROFILES_KEY;
 /** M1 때 쓰던 호석 목록. 첫 실행 때 "나" 프로필로 옮긴다 (원래 값은 지우지 않음) */
 const LEGACY_TALISMANS_KEY = "wildssim.talismans.v1";
 
@@ -61,9 +62,12 @@ export function useProfiles() {
       setStore((s) => ({ ...s, profiles: [...s.profiles, p], activeId: p.id }));
     },
     rename: (id: string, name: string) =>
-      setStore((s) => ({ ...s, profiles: s.profiles.map((p) => (p.id === id ? { ...p, name: newProfile(name).name } : p)) })),
-    remove: (id: string) => setStore((s) => ({ ...s, profiles: s.profiles.filter((p) => p.id !== id) })),
+      setStore((s) => ({ ...s, profiles: s.profiles.map((p) => (p.id === id ? { ...p, name: newProfile(name).name, updatedAt: new Date().toISOString() } : p)) })),
+    remove: (id: string) => {
+      recordDeletion(id);
+      setStore((s) => ({ ...s, profiles: s.profiles.filter((p) => p.id !== id) }));
+    },
     /** 받은 프로필 저장. replaceId 가 있으면 그 프로필을 덮어쓴다 */
-    receive: (incoming: Profile, replaceId: string | null) => setStore((s) => upsertProfile(s, incoming, replaceId)),
+    receive: (incoming: Profile, replaceId: string | null) => setStore((s) => upsertProfile(s, { ...incoming, updatedAt: new Date().toISOString() }, replaceId)),
   };
 }
