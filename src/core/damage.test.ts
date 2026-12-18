@@ -269,6 +269,14 @@ describe("무기종 규칙", () => {
     }
   }, 60_000);
 
+  it("대검·해머는 집중 3 을 자동으로 넣는다", () => {
+    for (const name of ["아티아 대검 (R8)", "아티아 해머 (R8)"]) {
+      const w = ix.weapon.get(wid(name))!;
+      const hit = search({ ix, weaponId: w.id, talismans: [], transcended: [], required: [], limit: 1 }, solve).hits[0];
+      expect(summarize(hit.build, ix).skills.find((s) => s.skillId === sid("집중"))?.level ?? 0).toBeGreaterThanOrEqual(3);
+    }
+  }, 60_000);
+
   it("건랜스는 포술 3·포탄 장전 2 를 자동으로 넣는다", () => {
     const w = ix.weapon.get(wid("아티아 건랜스 (R8)"))!;
     const input: SearchInput = { ix, weaponId: w.id, talismans: [], transcended: [], required: [{ skillId: sid("공격"), level: 3 }], limit: 1 };
