@@ -32,6 +32,14 @@ const EDIT = cell("SCG_List03");
 const DECO_ITEM = (want: string) => `PNL_Group12/FSL_List01/Item_\\d+ \\{SELECT\\}[^\\n]*= \\d+ \\| ${esc(want)}`;
 const MYSET = cell("PNL_maysetMenu/SCL_List00");
 
+/** 장착 Space. 이미 같은 장비를 끼고 있으면 누르지 않는다 (커서가 장착 중인 칸에서 Space = 벗기기, 2026-12-19 머리가 벗겨짐) */
+function equipSpace(name: string, label: string): Step {
+  return {
+    do: "unless", match: `PNL_Group02: ${esc(name)}( \\||\\s*$)`, note: `${label}: 이미 장착 중이면 건너뜀`,
+    steps: [{ do: "key", key: "Space", expect: `PNL_Group02: ${esc(name)}( \\||\\s*$)`, timeout: 3, note: `${label} 장착` }],
+  };
+}
+
 /** 상자 칸: 페이지(Q/E) → 칸(방향키 격자) → 세부 정보 이름 확인 → Space */
 function boxPick(index: number, name: string, nameRe: string, label: string): Step[] {
   const page = Math.floor(index / 54) + 1;
@@ -67,7 +75,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "wait", expect: `SCG_List06/\\S+ \\{SELECT\\}[^\\n]*= ${esc(run.weapon.kind)}`, timeout: 1, note: "무기종 이름 확인" });
     steps.push({ do: "key", key: "Space", expect: BOX, note: "무기 상자" });
     steps.push(...boxPick(run.weapon.index, run.weapon.name, esc(run.weapon.name), "무기"));
-    steps.push({ do: "key", key: "Space", expect: `PNL_Group02: ${esc(run.weapon.name)}`, timeout: 3, note: "무기 장착" });
+    steps.push(equipSpace(run.weapon.name, "무기"));
     steps.push({ do: "key", key: "Escape", times: 2, gap: 0.35, expect: SLOT_LIST, note: "상자·무기종 닫기" });
   }
 
@@ -76,13 +84,15 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push(toSlot(EQUIP_ROW[a.part], a.part));
     steps.push({ do: "key", key: "Space", expect: BOX, note: `${a.part} 상자` });
     steps.push(...boxPick(a.index, a.name, esc(a.name), a.part));
-    steps.push({ do: "key", key: "Space", expect: `PNL_Group02: ${esc(a.name)}`, timeout: 3, note: `${a.part} 장착` });
+    steps.push(equipSpace(a.name, a.part));
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기 (두 번 누르면 벗겨짐)" });
   }
 
   // 3. 호석: 가장 드문 스킬로 거른 뒤 예상 칸부터 스킬 글자로 확인
   const t = run.talisman;
-  if (t && t.filterSkill) {
+  if (t && t.equipped) {
+    steps.push({ do: "sleep", sec: 0, note: "호석: 이미 장착 중" });
+  } else if (t && t.filterSkill) {
     const skillRe = "detail [^\\n]*skills:" + t.skills.map((s) => `(?=[^\\n]*${esc(s.nameKo ?? "?")} Lv ${s.level})`).join("");
     steps.push(toSlot(7, "호석"));
     steps.push({ do: "key", key: "Space", expect: BOX, note: "호석 상자" });
@@ -90,7 +100,8 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
       do: "unless", match: `sort=${esc(t.filterSkill)}`, note: `호석 거르기: ${t.filterSkill}`,
       steps: [
         { do: "key", key: "X", expect: "Item_\\d+ \\{SELECT\\}", note: "조건 정렬" },
-        { do: "until", key: "Down", match: "Item_1 \\{SELECT\\}", max: 4, note: "장비 스킬" },
+        // 조건 정렬 항목은 상자마다 다름 (호석: 희귀도·슬롯 레벨·슬롯 수·즐겨찾기·장비 스킬·기본값) → 글자로 찾는다
+        { do: "until", key: "Down", match: "GUI000027 [^\\n]*\\{SELECT\\}[^\\n]*= 장비 스킬", max: 8, note: "장비 스킬" },
         { do: "key", key: "Space", after: 0.6, note: "스킬 목록" },
         // 스킬 목록 페이지 번호 위치는 아직 모름 → 줄을 내려가며 찾고, 없으면 다음 페이지
         { do: "find", match: `\\{SELECT\\}[^\\n]*= ${esc(t.filterSkill)}( \\||\\s*$)`, rowKey: "Down", pageKey: "D", rows: 16, pages: 9, note: `스킬 ${t.filterSkill}${t.filterIndex !== null && t.filterIndex >= 0 ? ` (${Math.floor(t.filterIndex / 16) + 1}페이지 ${(t.filterIndex % 16) + 1}번째)` : ""}` },

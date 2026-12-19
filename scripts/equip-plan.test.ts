@@ -6,7 +6,7 @@ const build = { name: "테스트 세트" } as Parameters<typeof makeRunPlan>[0];
 const run: RunInfo = {
   weapon: { kind: "한손검", index: 26, name: "파멸의 키리에베르도" },
   armor: [{ part: "머리", index: 90, name: "슈바르카헬름γ" }],
-  talisman: { skills: [{ nameKo: "공격", level: 3 }], filterSkill: "약점 특효", filterIndex: 70, at: 3, sameSkills: 1 },
+  talisman: { equipped: false, skills: [{ nameKo: "공격", level: 3 }], filterSkill: "약점 특효", filterIndex: 70, at: 3, sameSkills: 1 },
   removeAll: false,
   decos: [
     { editIndex: 7, want: "연찬주【1】", listIndex: 24, donor: null },
