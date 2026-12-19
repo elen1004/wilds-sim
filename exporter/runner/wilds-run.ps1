@@ -261,9 +261,12 @@ function Run-Steps($steps, [string]$prefix) {
         # 페이지 번호(정규식 첫 묶음)를 읽어 목표 페이지까지 next/prev 키
         $target = [int]$s.target; $max = [int](Get-Prop $s "max" 30)
         for ($k = 0; $k -le $max; $k++) {
-          $m = Wait-Match $s.match 1.5
-          if (-not $m) { throw [StopRun]::new("page: 페이지를 못 읽음 ($($s.match))") }
-          $cur = [int]$m[1]
+          # 한 페이지뿐인 목록은 페이지 표시가 꺼져 있다 → missing 값(보통 1)으로 본다
+          $missing = Get-Prop $s "missing" $null
+          $m = Wait-Match $s.match $(if ($null -ne $missing) { 0.6 } else { 1.5 })
+          if ($m) { $cur = [int]$m[1] }
+          elseif ($null -ne $missing) { $cur = [int]$missing }
+          else { throw [StopRun]::new("page: 페이지를 못 읽음 ($($s.match))") }
           if ($cur -eq $target) { break }
           $sq = (Read-Now).seq
           Press $(if ($cur -lt $target) { $s.next } else { $s.prev })

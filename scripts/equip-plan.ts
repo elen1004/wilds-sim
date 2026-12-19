@@ -37,7 +37,7 @@ function boxPick(index: number, name: string, nameRe: string, label: string): St
   const page = Math.floor(index / 54) + 1;
   const inPage = index % 54;
   return [
-    { do: "page", match: BOX_PAGE, target: page, next: "E", prev: "Q", note: `${label} 상자 ${page}페이지` },
+    { do: "page", match: BOX_PAGE, missing: 1, target: page, next: "E", prev: "Q", note: `${label} 상자 ${page}페이지` },
     { do: "seek", match: BOX, target: inPage, cols: 6, max: 30, note: `${label} ${Math.floor(inPage / 6) + 1}행 ${(inPage % 6) + 1}열` },
     { do: "wait", expect: `PNL_Group00: ${nameRe}`, timeout: 1.5, note: `${label} 이름 확인: ${name}` },
   ];
@@ -98,7 +98,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
         { do: "key", key: "Escape", times: 2, gap: 0.35, expect: BOX, note: "스킬 목록·조건 정렬 닫기" },
       ],
     });
-    steps.push({ do: "page", match: BOX_PAGE, target: 1, next: "E", prev: "Q", note: "거른 상자 1페이지" });
+    steps.push({ do: "page", match: BOX_PAGE, missing: 1, target: 1, next: "E", prev: "Q", note: "거른 상자 1페이지" });
     const at = Math.max(0, t.at);
     // 예상 칸부터 앞뒤로 훑는다 (고정 호석 때문에 한두 칸 밀릴 수 있음)
     const order = [at, at + 1, at - 1, at + 2, at - 2, at + 3].filter((x) => x >= 0 && x < 54);
@@ -125,7 +125,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
       const line = (d.listIndex % 12) + 1;
       steps.push({ do: "key", key: "Space", expect: "PNL_Group12/FSL_List01", note: "장식품 BOX" });
       steps.push({ do: "unless", match: "sort=기본", note: "정렬 기본 확인", steps: [{ do: "stop", note: "장식품 BOX 정렬이 '기본'이 아니에요" }] });
-      steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080001 PNL_Group12\\)", target: page, next: "D", prev: "A", note: `목록 ${page}페이지` });
+      steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080001 PNL_Group12\\)", missing: 1, target: page, next: "D", prev: "A", note: `목록 ${page}페이지` });
       steps.push({ do: "move", x: 300, y: 254 + 35 * (line - 1), expect: DECO_ITEM(d.want), timeout: 1.5, note: `목록 ${line}번째 줄 ${d.want}` });
       steps.push({ do: "key", key: "Space", expect: `SCG_List03/item${d.editIndex} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
     }
@@ -140,7 +140,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     const slot = opts.slot;
     const name = (opts.name ?? build.name).trim();
     steps.push({ do: "key", key: "Shift", expect: "PNL_maysetMenu", note: "마이 세트 목록" });
-    steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080004", target: Math.ceil(slot / 10), next: "D", prev: "A", note: `마이 세트 ${Math.ceil(slot / 10)}페이지` });
+    steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080004", missing: 1, target: Math.ceil(slot / 10), next: "D", prev: "A", note: `마이 세트 ${Math.ceil(slot / 10)}페이지` });
     steps.push({ do: "seek", match: MYSET, target: (slot - 1) % 10, note: `${slot}번` });
     steps.push({ do: "unless", match: `\\{SELECT\\}[^\\n]*= ------ \\| ${slot}\\b`, note: "빈칸 확인", steps: [{ do: "stop", note: `${slot}번이 빈칸이 아니에요` }] });
     steps.push({ do: "key", key: "R", expect: "GUI000007 [^\\n]*\\{SELECT\\}[^\\n]*= 장비 등록", note: "서브 메뉴" });
