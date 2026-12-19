@@ -34,11 +34,15 @@ const DECO_ITEM = (want: string) => `PNL_Group12/FSL_List01/Item_\\d+ \\{SELECT\
 const MYSET = cell("PNL_maysetMenu/SCL_List00");
 
 /** 장착 Space. 이미 같은 장비를 끼고 있으면 누르지 않는다 (커서가 장착 중인 칸에서 Space = 벗기기, 2026-12-19 머리가 벗겨짐) */
-function equipSpace(name: string, label: string): Step {
-  return {
+function equipSpace(name: string, label: string): Step[] {
+  return [
+    // 세부 정보의 장착 장비(Group02) 글자가 커서 장비보다 늦게 뜰 수 있어 잠깐 기다린 뒤 판단
+    { do: "sleep", sec: 0.25, note: `${label} 장착 장비 표시 기다리기` },
+    {
     do: "unless", match: `PNL_Group02: ${esc(name)}( \\||\\r?\\n)`, note: `${label}: 이미 장착 중이면 건너뜀`,
     steps: [{ do: "key", key: "Space", expect: `PNL_Group02: ${esc(name)}( \\||\\r?\\n)`, timeout: 3, note: `${label} 장착` }],
-  };
+    },
+  ];
 }
 
 /** 상자 칸: 페이지(Q/E) → 칸(방향키 격자) → 세부 정보 이름 확인 → Space */
@@ -77,7 +81,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "wait", expect: `SCG_List06/\\S+ \\{SELECT\\}[^\\n]*= ${esc(run.weapon.kind)}`, timeout: 1, note: "무기종 이름 확인" });
     steps.push({ do: "key", key: "Space", expect: BOX, note: "무기 상자" });
     steps.push(...boxPick(run.weapon.index, run.weapon.name, esc(run.weapon.name), "무기"));
-    steps.push(equipSpace(run.weapon.name, "무기"));
+    steps.push(...equipSpace(run.weapon.name, "무기"));
     steps.push({ do: "key", key: "Escape", times: 2, gap: 0.35, expect: SLOT_LIST, note: "상자·무기종 닫기" });
   }
 
@@ -86,7 +90,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push(toSlot(EQUIP_ROW[a.part], a.part));
     steps.push({ do: "key", key: "Space", expect: BOX, note: `${a.part} 상자` });
     steps.push(...boxPick(a.index, a.name, esc(a.name), a.part));
-    steps.push(equipSpace(a.name, a.part));
+    steps.push(...equipSpace(a.name, a.part));
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기 (두 번 누르면 벗겨짐)" });
   }
 
