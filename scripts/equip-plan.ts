@@ -62,7 +62,8 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   const toSlot = (row: number, label: string): Step => ({ do: "seek", match: SLOT_LIST, target: row, note: `장비 칸: ${label}` });
 
   // 0. 시작: 상자·목록이 열려 있으면 Esc 로 장비 칸 목록(또는 캠프 메뉴)까지 돌아가고, 캠프 메뉴면 장비 변경으로
-  steps.push({ do: "until", key: "Escape", match: `${SLOT_LIST}|titles 베이스캠프 메뉴\\r?\\n`, max: 4, note: "장비 칸 목록까지 돌아가기" });
+  // 장식주 편집·상자·목록이 떠 있어도 장비 칸 커서는 보이므로, 그런 창이 하나도 없을 때까지 Esc
+  steps.push({ do: "until", key: "Escape", match: `^(?![\\s\\S]*(?:SCG_List03|SCG_List01|SCG_List06|PNL_Group12/FSL|GUI000027|PNL_maysetMenu))[\\s\\S]*${SLOT_LIST}|titles 베이스캠프 메뉴\\r?\\n`, max: 5, settle: 0.3, note: "장비 칸 목록까지 돌아가기" });
   steps.push({
     do: "unless", match: "titles 장비 변경", note: "장비 변경 화면 열기",
     steps: [
@@ -100,10 +101,10 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     const skillRe = "detail [^\\n]*skills:" + t.skills.map((s) => `(?=[^\\n]*${esc(s.nameKo ?? "?")} Lv ${s.level})`).join("");
     steps.push(toSlot(7, "호석"));
     steps.push({ do: "key", key: "Space", expect: BOX, note: "호석 상자" });
-    // 상자는 지금 낀 호석 칸({DISABLE_SELECT})에서 열린다 → 그 호석 스킬이 목표와 같으면 바꾸지 않고 닫는다 (덤프가 오래돼도 안전)
+    // 상자는 지금 낀 호석 칸에서 열린다(호석은 무기와 달리 {SELECT} 로 보임) → 연 직후 장착 호석(Group02)이 있고 커서 스킬이 목표와 같으면 바꾸지 않고 닫는다. 장착 중인 칸에서 Space = 벗기기
     const talismanSteps: Step[] = [];
     steps.push({ do: "sleep", sec: 0.4, note: "호석 세부 정보 기다리기" });
-    steps.push({ do: "unless", match: `SCG_List01/\\S+ \\{DISABLE_SELECT\\}[\\s\\S]*${skillRe}`, note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
+    steps.push({ do: "unless", match: skillRe.replace("detail ", "detail PNL_Group02: "), note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기" });
     const push = (...x: Step[]) => talismanSteps.push(...x);
     push({
@@ -140,21 +141,39 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   if (run.decos.length) {
     steps.push({ do: "key", key: "Right", hold: 0.2, expect: EDIT, note: "장식주 편집 화면" });
     if (run.removeAll) steps.push({ do: "stop", note: "장식품 모두 해제가 필요해요 (아직 자동화 안 함): R → 장식품 모두 해제 뒤 다시 실행" });
+    // 재고에서 넣는 칸을 먼저 하고, 다른 장비에서 빼 와야 하는 칸은 끝에 모아서 멈춘다 (빼 오기는 아직 자동 아님)
+    const later: string[] = [];
     for (const d of run.decos) {
       const label = `${d.editIndex + 1}번째 줄 ${d.want}`;
-      steps.push({ do: "seek", match: EDIT, target: d.editIndex, max: 30, note: `편집 ${label}` });
       if (d.donor || d.listIndex === null) {
-        steps.push({ do: "stop", note: `${label}: ${d.donor ? `다른 장비(${d.donor})에서 빼 와야 해요` : "목록 위치를 모름"} — 여기서부터 손으로` });
-        break;
+        later.push(`${label} (${d.donor ? `${d.donor} 에서 빼 오기` : "목록 위치 모름"})`);
+        continue;
       }
+      steps.push({ do: "seek", match: EDIT, target: d.editIndex, max: 30, note: `편집 ${label}` });
       const page = Math.floor(d.listIndex / 12) + 1;
       const line = (d.listIndex % 12) + 1;
+      // 다른 장식주가 들어 있는 칸은 목록에서 골라도 바뀌지 않았다(2026-12-19 화염-속회주 → 공격주Ⅲ 실패) → 먼저 X 로 해제해 빈 칸으로
+      const editCell = `SCG_List03/${d.editIndex === 0 ? "ITM_\\w+" : `item${d.editIndex}`}`;
+      steps.push({
+        do: "unless", match: `${editCell} \\{SELECT\\} @[\\d,]+\\r?\\n`, note: "빈 칸이 아니면 해제",
+        steps: [{ do: "key", key: "X", expect: `${editCell} \\{SELECT\\} @[\\d,]+\\r?\\n`, timeout: 2, note: `${d.editIndex + 1}번째 줄 장식주 해제` }],
+      });
       steps.push({ do: "key", key: "Space", expect: "PNL_Group12/FSL_List01", note: "장식품 BOX" });
-      steps.push({ do: "unless", match: "sort=기본", note: "정렬 기본 확인", steps: [{ do: "stop", note: "장식품 BOX 정렬이 '기본'이 아니에요" }] });
+      // 정렬이 '기본'이 아니면(스킬로 거른 채 남아 있음) X → 기본값으로 되돌리기
+      steps.push({
+        do: "unless", match: "sort=기본", note: "정렬 기본으로",
+        steps: [
+          { do: "key", key: "X", after: 0.6, note: "조건 정렬" },
+          { do: "until", key: "Down", match: "\\{SELECT\\}[^\\n]*= 기본값으로 되돌리기", max: 8, note: "기본값으로 되돌리기" },
+          { do: "key", key: "Space", expect: "sort=기본", timeout: 2, note: "정렬 기본" },
+          { do: "until", key: "Escape", match: `^(?![\\s\\S]*GUI000027)[\\s\\S]*PNL_Group12/FSL_List01`, max: 2, settle: 0.3, note: "조건 정렬 창 닫기" },
+        ],
+      });
       steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080001 PNL_Group12\\)", missing: 1, target: page, next: "D", prev: "A", note: `목록 ${page}페이지` });
       steps.push({ do: "move", x: 300, y: 254 + 35 * (line - 1), expect: DECO_ITEM(d.want), timeout: 1.5, note: `목록 ${line}번째 줄 ${d.want}` });
-      steps.push({ do: "key", key: "Space", expect: `SCG_List03/item${d.editIndex} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
+      steps.push({ do: "key", key: "Space", expect: `SCG_List03/${d.editIndex === 0 ? "ITM_\\w+" : `item${d.editIndex}`} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
     }
+    if (later.length) steps.push({ do: "stop", note: `손으로 할 장식주: ${later.join(", ")}` });
     steps.push({ do: "key", key: "Left", hold: 0.2, expect: SLOT_LIST, note: "편집 화면 나오기" });
   }
 

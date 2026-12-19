@@ -59,6 +59,30 @@ describe("대미지 공식", () => {
     expect(uptimeOf({ ...s, uptime: { fullHealth: 0.8 } }, "fullHealth", "gunlance")).toBe(0.8);
   });
 
+  it("암기소의 힘: 괴력의 씨앗(+10)과 겹쳐 실제 이득은 +5 / +20, 씨앗 0 이면 +15 / +30 (사용자 2026-12-19)", () => {
+    const on = { ...exact, uptime: { meal: 1 } };
+    const base = damageFromLevels(di, plain, levels({}), on).attack;
+    expect(damageFromLevels(di, plain, levels({ "암기소의 힘": 1 }), on).attack - base).toBeCloseTo(5, 9);
+    expect(damageFromLevels(di, plain, levels({ "암기소의 힘": 2 }), on).attack - base).toBeCloseTo(20, 9);
+    const noSeed = { ...on, seedAttack: 0 };
+    expect(damageFromLevels(di, plain, levels({ "암기소의 힘": 2 }), noSeed).attack - base).toBeCloseTo(30, 9);
+  });
+
+  it("연격: 5회 연속 명중 뒤 공격력·속성 (무기군별 표) × 가동률 (2026-12-19)", () => {
+    const on = { ...exact, uptime: { burst: 1 } };
+    const base = damageFromLevels(di, plain, levels({}), on);
+    const gs5 = damageFromLevels(di, plain, levels({ 연격: 5 }), on);
+    expect(gs5.attack - base.attack).toBeCloseTo(18, 9);
+    expect(gs5.conditions).toContain("burst");
+    const ls: WeaponStats = { ...plain, kind: "long-sword", element: { type: "fire", value: 30 } };
+    const lsBase = damageFromLevels(di, ls, levels({}), on);
+    const ls1 = damageFromLevels(di, ls, levels({ 연격: 1 }), on);
+    expect(ls1.attack - lsBase.attack).toBeCloseTo(8, 9);
+    expect(ls1.element - lsBase.element).toBeCloseTo(6, 9);
+    const half = damageFromLevels(di, ls, levels({ 연격: 1 }), { ...exact, uptime: { burst: 0.5 } });
+    expect(half.attack - lsBase.attack).toBeCloseTo(4, 9);
+  });
+
   it("흑식룡의 힘Ⅰ: 광룡증 극복 뒤 회심률 +15, 공격력 그대로 (수련장 2차 로그)", () => {
     const s = { ...exact, uptime: { overcome: 1 } };
     const r = damageFromLevels(di, plain, levels({ "흑식룡의 힘": 1 }), s);
@@ -129,7 +153,7 @@ describe("대미지 공식", () => {
     expect(ix.skill.get(sid("공격"))!.params!.values[4]).toEqual([104, 9, 0, 0]);
     expect(ix.skill.get(sid("슈퍼회심"))!.params!.values[4][0]).toBe(140);
     expect(di.damageSkills).toContain(sid("도전자"));
-    expect(di.damageSkills).not.toContain(sid("연격")); // 수치를 몰라 계산 안 함
+    expect(di.damageSkills).toContain(sid("연격")); // 게임 SkillData 는 0, 계산식 표로 넣음 (2026-12-19)
   });
 
   it("공격·간파·슈퍼회심·약점 특효 손계산과 같음", () => {
@@ -220,8 +244,8 @@ describe("대미지 공식", () => {
   });
 
   it("계산하지 않은 스킬을 알려 줌", () => {
-    const r = damageFromLevels(di, plain, levels({ 연격: 3, 공격: 1 }), exact);
-    expect(r.notCounted).toEqual(["연격"]);
+    const r = damageFromLevels(di, plain, levels({ "회심격【속성】": 1, 공격: 1 }), exact);
+    expect(r.notCounted).toEqual(["회심격【속성】"]);
   });
 });
 

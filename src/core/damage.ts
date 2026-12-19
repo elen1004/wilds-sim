@@ -86,7 +86,7 @@ export const CONDITIONS: { id: Condition; label: string; uptime: number }[] = [
   { id: "overcome", label: "광룡증 극복 뒤 (흑식룡의 힘, 회심률 +15)", uptime: 0.6 },
   { id: "meal", label: "고기 먹은 뒤 (암기소의 힘)", uptime: 0.9 }, // 사용자: 계속 먹으면 됨 (2026-12-18)
   { id: "clash", label: "힘 겨루기·상쇄 뒤 (벽수의 힘)", uptime: 0.15 },
-  { id: "burst", label: "연격 유지 (흉조룡의 힘)", uptime: 0.7 },
+  { id: "burst", label: "연격 유지 (5회 연속 명중 뒤, 연격·흉조룡의 힘)", uptime: 0.7 },
   { id: "guts", label: "근성 발동 전 (주인의 혼)", uptime: 0.9 },
   { id: "ailment", label: "내가 상태 이상 중 (주인의 분노)", uptime: 0.1 },
   { id: "bind", label: "속박에서 풀린 뒤 (동봉룡의 반역)", uptime: 0.05 },
@@ -114,6 +114,11 @@ export type DamageSettings = {
   charmAttack: number;
   /** 식사 공격력 (실제값). 수련장 로그의 식사 효과 +5 */
   mealAttack: number;
+  /**
+   * 괴력의 씨앗(아이템 공격력) 값. 암기소의 힘 공격력은 괴력의 씨앗과 겹쳐 쓰여 큰 쪽만 남으므로,
+   * 씨앗을 늘 먹는다고 보고 암기소의 힘은 (스킬값 − 이 값)만 더함. 0 이면 스킬값 그대로 (사용자 2026-12-19)
+   */
+  seedAttack?: number;
 };
 
 export const defaultDamageSettings = (): DamageSettings => ({
@@ -128,6 +133,7 @@ export const defaultDamageSettings = (): DamageSettings => ({
   sharpness: "auto",
   charmAttack: 6,
   mealAttack: 5,
+  seedAttack: 10,
 });
 
 /**
@@ -216,7 +222,19 @@ const EFFECTS: Record<string, Effect> = {
   // 흑식룡의 힘 [감염 중, 극복 뒤]: Ⅰ(2부위)은 광룡증에 걸리게만 하고, 극복하면 누구나 받는 회심률 +15 가 붙음
   // (수련장 로그: 공격력 그대로, 회심률 73 → 88, 2026-12-17). Ⅱ는 여기에 공격력이 더해짐
   HunterSkill_183: { condition: "overcome", apply: (m, v, u) => { m.affinity += OVERCOME_AFFINITY * u; m.attackAdd += v[1] * u; } },
-  HunterSkill_188: { condition: "meal", apply: (m, v, u) => { m.attackAdd += v[1] * u; } }, // 암기소의 힘 [시간, 공격]
+  // 암기소의 힘 [시간, 공격 15/30]: 괴력의 씨앗(+10)과 같은 칸이라 겹치면 큰 쪽만 → 실제 이득은 5/20
+  HunterSkill_188: { condition: "meal", apply: (m, v, u, c) => { m.attackAdd += Math.max(0, v[1] - (c.settings.seedAttack ?? 10)) * u; } },
+  // 연격: 게임 SkillData 값이 0 이라 계산식(calcContinuousAttackAdd*)의 표를 옮김. 5회 연속 명중 뒤 값 × 가동률.
+  // 출처 mhws-info.eggtargaryen.com HunterSkill_114, game8 연격 표와 같음 (2026-12-19). 속성은 실제값(표시값 / 10)
+  HunterSkill_114: {
+    condition: "burst",
+    apply: (m, _v, u, c) => {
+      const lv = Math.min(5, Math.max(1, c.levels.get("HunterSkill_114") ?? 1)) - 1;
+      const t = BURST[c.kind] ?? BURST_DEFAULT;
+      m.attackAdd += t.attack[lv] * u;
+      if (c.element) m.elementAdd += t.element[lv] * u;
+    },
+  },
   HunterSkill_175: { condition: "clash", apply: (m, v, u) => { m.attackAdd += v[0] * u; } }, // 벽수의 힘 [공격, 시간]
   HunterSkill_186: {
     condition: "burst", // 흉조룡의 힘 [연장, 공격]: 연격이 있어야 의미가 있음
@@ -248,9 +266,21 @@ for (const [key, element] of Object.entries(ELEMENT_ATTACK)) {
   EFFECTS[key] = { apply: (m, v, _u, c) => { if (c.element === element) { m.elementMul *= v[0] / 100; m.elementAdd += v[1]; } } };
 }
 
+/** 연격 5회 연속 명중 뒤 [공격력, 속성(실제값)] 레벨 1~5. 대검·수렵피리, 쌍검·활, 보우건이 다르고 나머지는 같음 */
+type BurstTable = { attack: number[]; element: number[] };
+const BURST_DEFAULT: BurstTable = { attack: [8, 10, 12, 15, 18], element: [6, 8, 10, 12, 14] };
+const BURST: Partial<Record<WeaponKind, BurstTable>> = {
+  "great-sword": { attack: [10, 12, 14, 16, 18], element: [8, 10, 12, 16, 20] },
+  "hunting-horn": { attack: [10, 12, 14, 16, 18], element: [8, 10, 12, 16, 20] },
+  "dual-blades": { attack: [8, 10, 12, 15, 18], element: [4, 6, 8, 10, 12] },
+  bow: { attack: [6, 7, 8, 9, 10], element: [4, 6, 8, 10, 12] },
+  "light-bowgun": { attack: [6, 7, 8, 9, 10], element: [4, 6, 8, 10, 12] },
+  "heavy-bowgun": { attack: [6, 7, 8, 9, 10], element: [4, 6, 8, 10, 12] },
+};
+
 /** 대미지에 영향이 있지만 수치를 확실히 몰라 계산에 넣지 않은 스킬 */
 const NOT_COUNTED = new Set([
-  "연격", "회심격【속성】", "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
+  "회심격【속성】", "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
   "화룡의 힘", "해룡의 와뢰", "염옥소의 반역", "오메가 공명", "암흑기사의 증표", "모피의 고양", "천인룡의 투지",
   "화무의 기도", "용화의 기도", "몽화의 기도", "축요의 기도", "눈사자의 투지", "권의 극에 달한 자",
 ]);
