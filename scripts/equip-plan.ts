@@ -36,8 +36,8 @@ const MYSET = cell("PNL_maysetMenu/SCL_List00");
 /** 장착 Space. 이미 같은 장비를 끼고 있으면 누르지 않는다 (커서가 장착 중인 칸에서 Space = 벗기기, 2026-12-19 머리가 벗겨짐) */
 function equipSpace(name: string, label: string): Step {
   return {
-    do: "unless", match: `PNL_Group02: ${esc(name)}( \\||\\s*$)`, note: `${label}: 이미 장착 중이면 건너뜀`,
-    steps: [{ do: "key", key: "Space", expect: `PNL_Group02: ${esc(name)}( \\||\\s*$)`, timeout: 3, note: `${label} 장착` }],
+    do: "unless", match: `PNL_Group02: ${esc(name)}( \\||\\r?\\n)`, note: `${label}: 이미 장착 중이면 건너뜀`,
+    steps: [{ do: "key", key: "Space", expect: `PNL_Group02: ${esc(name)}( \\||\\r?\\n)`, timeout: 3, note: `${label} 장착` }],
   };
 }
 
@@ -106,7 +106,14 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
         { do: "until", key: "Down", match: "GUI000027 [^\\n]*\\{SELECT\\}[^\\n]*= 장비 스킬", max: 8, note: "장비 스킬" },
         { do: "key", key: "Space", after: 0.6, note: "스킬 목록" },
         // 스킬 목록 페이지 번호 위치는 아직 모름 → 줄을 내려가며 찾고, 없으면 다음 페이지
-        { do: "find", match: `\\{SELECT\\}[^\\n]*= ${esc(t.filterSkill)}( \\||\\s*$)`, rowKey: "Down", pageKey: "D", rows: 16, pages: 9, note: `스킬 ${t.filterSkill}${t.filterIndex !== null && t.filterIndex >= 0 ? ` (${Math.floor(t.filterIndex / 16) + 1}페이지 ${(t.filterIndex % 16) + 1}번째)` : ""}` },
+        // 스킬 목록: 한 페이지 16줄, 줄 번호(Item_N)는 페이지마다 0부터, 페이지 표시 "page N/8 (GUI000027 PNL_Group01)" (2026-12-19 확인)
+        ...(t.filterIndex !== null && t.filterIndex >= 0
+          ? [
+              { do: "page", match: "page (\\d+)/\\d+ \\(GUI000027 PNL_Group01\\)", missing: 1, target: Math.floor(t.filterIndex / 16) + 1, next: "D", prev: "A", note: `스킬 목록 ${Math.floor(t.filterIndex / 16) + 1}페이지` },
+              { do: "seek", match: "GUI000027 PNL_Group01/FSL_List01/Item_(\\d+) \\{SELECT\\}", target: t.filterIndex % 16, max: 20, note: `${(t.filterIndex % 16) + 1}번째 줄` },
+              { do: "wait", expect: `GUI000027 PNL_Group01/FSL_List01/Item_\\d+ \\{SELECT\\}[^\\n]*= ${esc(t.filterSkill)}( \\||\\r?\\n)`, timeout: 1, note: `스킬 ${t.filterSkill} 확인` },
+            ]
+          : [{ do: "find", match: `GUI000027 PNL_Group01/FSL_List01/Item_\\d+ \\{SELECT\\}[^\\n]*= ${esc(t.filterSkill)}( \\||\\r?\\n)`, rowKey: "Down", pageKey: "D", rows: 16, pages: 9, note: `스킬 ${t.filterSkill}` }]),
         { do: "key", key: "Space", expect: `sort=${esc(t.filterSkill)}`, note: "거르기" },
         { do: "key", key: "Escape", times: 2, gap: 0.35, expect: BOX, note: "스킬 목록·조건 정렬 닫기" },
       ],
@@ -175,10 +182,10 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "key", key: "Escape", after: 1.0, note: "캠프 메뉴 닫기" });
     steps.push({ do: "key", key: "Escape", expect: "GUI030000", note: "시작 메뉴" });
     steps.push({ do: "key", key: "Q", after: 0.6, note: "시스템 탭" });
-    steps.push({ do: "until", key: "Down", match: "SCL_list_Main/\\S+ \\{SELECT\\}[^\\n]*= 저장\\s*$", max: 12, note: "저장" });
+    steps.push({ do: "until", key: "Down", match: "SCL_list_Main/\\S+ \\{SELECT\\}[^\\n]*= 저장\\r?\\n", max: 12, note: "저장" });
     steps.push({ do: "key", key: "Space", expect: "GUI000003 [^\\n]*= 네", note: "저장 확인창" });
     steps.push({ do: "key", key: "F", expect: "= 저장[^\\n]*$|DISABLE_SELECT\\}[^\\n]*= 저장", note: "저장 시작" });
-    steps.push({ do: "wait", expect: "SCL_list_Main/\\S+ \\{SELECT\\} [^\\n]*= 저장\\s*$", timeout: 40, note: "저장 끝 (약 13초)" });
+    steps.push({ do: "wait", expect: "SCL_list_Main/\\S+ \\{SELECT\\} [^\\n]*= 저장\\r?\\n", timeout: 40, note: "저장 끝 (약 13초)" });
     steps.push({ do: "key", key: "Escape", after: 0.5, note: "시작 메뉴 닫기" });
   }
 
