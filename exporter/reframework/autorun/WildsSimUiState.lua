@@ -345,20 +345,50 @@ local function read_and_write()
     local text = table.concat(head, "\n") .. "\n" .. table.concat(body, "\n")
 
     -- 커서 기록: 키 여러 개를 한 번에 누른 뒤 이 파일 하나로 각 단계를 확인할 수 있게
-    local titles, names = {}, {}
+    local titles, names, extras = {}, {}, {}
+    local gui_label, pages, page_order, skills, skill_lv = "", {}, {}, {}, {}
     for _, line in ipairs(body) do
+        local label = line:match("^%[(.-)%]$")
+        if label then gui_label = label end
         local t = line:match("txt_title0%d = (.+)$")
         if t then titles[#titles + 1] = t end
         -- 세부 정보 창의 장비 이름 (Group00 = 커서가 가리키는 장비, Group02 = 지금 장착한 장비)
         local g, n = line:match("(PNL_Group%d+)/.-PNL_status_equipName/txt_name = (.+)$")
         if g then names[#names + 1] = g .. ": " .. n end
+        -- 커서 장비(Group00)의 장비 스킬: 호석은 이름이 같아서 스킬로 구별한다
+        local item, lv = line:match("PNL_Group00/PNL_windowAll00/.-PNL_status_allSkillList00/.-/([%w_]+)/PNL_skillPanel_00/txt_lvNum = (.+)$")
+        if item then skill_lv[item] = lv end
+        local item2, sk = line:match("PNL_Group00/PNL_windowAll00/.-PNL_status_allSkillList00/.-/([%w_]+)/PNL_skillPanel_00/txt_Name = (.+)$")
+        if item2 then skills[#skills + 1] = sk .. (skill_lv[item2] and (" " .. skill_lv[item2]) or "") end
+        -- 목록 페이지 "지금/전체" (창마다)
+        local where, sel = line:match("^%s*(.-)/PNL_ref_Page00/.-PNL_SELECTED/txt_select = (%d+)$")
+        if where then
+            local key = gui_label .. " " .. where
+            if not pages[key] then page_order[#page_order + 1] = key; pages[key] = {} end
+            pages[key].sel = sel
+        end
+        local where2, max = line:match("^%s*(.-)/PNL_ref_Page00/.-PNL_MAX/txt_max = (%d+)$")
+        if where2 then
+            local key = gui_label .. " " .. where2
+            if not pages[key] then page_order[#page_order + 1] = key; pages[key] = {} end
+            pages[key].max = max
+        end
+        local sort = line:match("/txt_sort = (.+)$")
+        if sort then extras[#extras + 1] = "sort=" .. sort end
+        local input = line:match("txt_input%d+ = (.+)$")
+        if input then extras[#extras + 1] = "input=" .. input end
     end
-    local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ") .. " || " .. table.concat(names, " | ")
+    for _, key in ipairs(page_order) do
+        extras[#extras + 1] = string.format("page %s/%s (%s)", pages[key].sel or "?", pages[key].max or "?", key)
+    end
+    if #skills > 0 then names[#names + 1] = "skills: " .. table.concat(skills, ", ") end
+    local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ") .. " || " .. table.concat(names, " | ") .. " || " .. table.concat(extras, " | ")
     if focus_key ~= state.last_focus then
         state.last_focus = focus_key
         state.log[#state.log + 1] = string.format("@%s f%d [%s]", now_text(), state.frame, table.concat(titles, " > "))
         for _, line in ipairs(focus) do state.log[#state.log + 1] = "    " .. line end
         if #names > 0 then state.log[#state.log + 1] = "    detail " .. table.concat(names, " | ") end
+        if #extras > 0 then state.log[#state.log + 1] = "    info " .. table.concat(extras, " | ") end
         while #state.log > LOG_KEEP do table.remove(state.log, 1) end
         write_text(LOG_PATH, table.concat(state.log, "\n") .. "\n")
     end
