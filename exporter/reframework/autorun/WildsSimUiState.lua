@@ -7,6 +7,7 @@
 --
 -- 저장 파일 (reframework/data/WildsSim/)
 --   ui_state.txt : 보이는 메뉴의 글자·눌림 상태 요약. 내용이 바뀔 때마다 0.25초 간격으로 다시 쓴다.
+--   ui_focus_log.txt : 커서 칸·메뉴 제목이 바뀔 때마다 한 줄씩 쌓인다. 키를 묶어 누른 뒤 한 번에 확인하는 용도.
 --   ui_probe.txt : 보이는 메뉴 목록이 바뀔 때마다 전체 트리(이름·종류·위치)와 메뉴 부품의 필드 값을 자세히 쓴다.
 --                  커서·페이지 번호가 어느 필드에 있는지 찾는 탐색용. 찾고 나면 ui_state.txt 에 그 값만 넣는다.
 --
@@ -15,6 +16,8 @@
 local SCRIPT_NAME = "WildsSim UI State"
 local STATE_PATH = "WildsSim/ui_state.txt"
 local PROBE_PATH = "WildsSim/ui_probe.txt"
+local LOG_PATH = "WildsSim/ui_focus_log.txt" -- 커서·메뉴 제목이 바뀔 때마다 한 줄씩 쌓는 기록 (최근 LOG_KEEP 줄)
+local LOG_KEEP = 300
 local READ_EVERY = 15        -- 프레임마다가 아니라 15프레임(약 0.25초)마다 읽는다
 local REFRESH_GUI_EVERY = 60 -- GUI 목록(findComponents)은 60프레임마다 새로 찾는다
 local MAX_NODES = 4000       -- GUI 하나에서 따라갈 최대 부품 수 (무한 반복 방지)
@@ -30,6 +33,8 @@ local state = {
     guis = {},
     last_text = "",
     last_gui_key = "",
+    last_focus = "",
+    log = {},
     message = "Not written yet.",
     pending_probe = false,
 }
@@ -138,24 +143,51 @@ end
 -- 트리 읽기
 ------------------------------------------------------------------------
 
--- 요약: 글자가 있는 부품과, 기본이 아닌 상태(눌림·선택 등)인 Control 만 남긴다
-local function walk_compact(obj, depth, path, out, budget)
-    while obj ~= nil and budget.n > 0 and depth <= MAX_DEPTH do
+-- 부품 아래의 글자를 모은다 (커서가 올라간 칸의 이름 등)
+local function collect_texts(obj, depth, out, budget)
+    while obj ~= nil and budget.n > 0 and depth <= 8 and #out < 8 do
         budget.n = budget.n - 1
         if try_call(obj, "get_Visible") ~= false then
+            local txt = text_of(obj)
+            if txt then out[#out + 1] = txt end
+            collect_texts(try_call(obj, "get_Child"), depth + 1, out, budget)
+        end
+        obj = try_call(obj, "get_Next")
+    end
+end
+
+local function is_quiet_state(ps)
+    local up = ps:upper()
+    return up == "" or up:find("DEFAULT") or up:find("WAIT") or up:find("NONE")
+end
+
+-- 요약: 글자가 있는 부품과, 기본이 아닌 상태(눌림·선택 등)인 Control 만 남긴다.
+-- 상태에 SELECT 가 들어간 목록 칸(SelectItem)은 focus 목록에도 넣는다 = 지금 커서가 있는 칸.
+local function walk_compact(obj, depth, path, out, budget, focus, gui_label)
+    while obj ~= nil and budget.n > 0 and depth <= MAX_DEPTH do
+        budget.n = budget.n - 1
+        local ps = try_call(obj, "get_PlayState")
+        ps = ps and tostring(ps) or ""
+        -- HIDDEN 상태 부품은 그 아래까지 건너뛴다 (get_Visible 이 true 여도 화면엔 안 보임)
+        if try_call(obj, "get_Visible") ~= false and not ps:upper():find("HIDDEN") then
             local name = tostring(try_call(obj, "get_Name") or "?")
             local here = path == "" and name or (path .. "/" .. name)
             local txt = text_of(obj)
-            local ps = try_call(obj, "get_PlayState")
-            ps = ps and tostring(ps) or nil
-            local interesting_state = ps and ps ~= "" and not ps:upper():find("DEFAULT") and not ps:upper():find("WAIT") and not ps:upper():find("NONE")
+            local interesting_state = not is_quiet_state(ps)
             if txt or interesting_state then
                 local line = here
                 if interesting_state then line = line .. " {" .. ps .. "}" end
                 if txt then line = line .. " = " .. txt end
                 out[#out + 1] = line
             end
-            walk_compact(try_call(obj, "get_Child"), depth + 1, here, out, budget)
+            if ps:upper():find("SELECT") and type_name(obj) == "SelectItem" then
+                local texts = {}
+                collect_texts(try_call(obj, "get_Child"), 0, texts, { n = 300 })
+                local pos = position_of(obj)
+                focus[#focus + 1] = string.format("%s %s {%s}%s%s", gui_label, here:gsub("^View/RootWindow/PNL_All/", ""), ps,
+                    pos and (" @" .. pos) or "", #texts > 0 and (" = " .. table.concat(texts, " | ")) or "")
+            end
+            walk_compact(try_call(obj, "get_Child"), depth + 1, here, out, budget, focus, gui_label)
         end
         obj = try_call(obj, "get_Next")
     end
@@ -295,14 +327,39 @@ local function read_and_write()
     local gui_key = table.concat(names, ",")
 
     local body = {}
+    local focus = {}
     for _, item in ipairs(list) do
-        body[#body + 1] = "[" .. item.name .. "]"
         local lines = {}
         local budget = { n = MAX_NODES }
-        walk_compact(try_call(item.gui, "get_View"), 0, "", lines, budget)
-        for _, line in ipairs(lines) do body[#body + 1] = "  " .. line end
+        walk_compact(try_call(item.gui, "get_View"), 0, "", lines, budget, focus, item.name)
+        if #lines > 0 then
+            body[#body + 1] = "[" .. item.name .. "]"
+            for _, line in ipairs(lines) do body[#body + 1] = "  " .. line:gsub("^View/RootWindow/PNL_All/", "") end
+        end
     end
-    local text = table.concat(body, "\n")
+    -- 맨 위: 커서가 있는 칸 요약 (이것만 읽어도 "지금 어디에 커서가 있는지" 알 수 있게)
+    local head = { "## focus (cursor)" }
+    for _, line in ipairs(focus) do head[#head + 1] = "  " .. line end
+    head[#head + 1] = "## all"
+    local text = table.concat(head, "\n") .. "\n" .. table.concat(body, "\n")
+
+    -- 커서 기록: 키 여러 개를 한 번에 누른 뒤 이 파일 하나로 각 단계를 확인할 수 있게
+    local titles = {}
+    for _, line in ipairs(body) do
+        local t = line:match("txt_title0%d = (.+)$")
+        if t then titles[#titles + 1] = t end
+    end
+    local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ")
+    if focus_key ~= state.last_focus then
+        state.last_focus = focus_key
+        local stamp = now_text()
+        local ok, ms = pcall(function() return math.floor((os.clock() % 1) * 1000) end)
+        if ok then stamp = stamp .. string.format(".%03d", ms) end
+        state.log[#state.log + 1] = "@" .. stamp .. " [" .. table.concat(titles, " > ") .. "]"
+        for _, line in ipairs(focus) do state.log[#state.log + 1] = "    " .. line end
+        while #state.log > LOG_KEEP do table.remove(state.log, 1) end
+        write_text(LOG_PATH, table.concat(state.log, "\n") .. "\n")
+    end
 
     if text ~= state.last_text then
         state.seq = state.seq + 1
