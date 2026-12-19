@@ -140,21 +140,33 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   if (run.decos.length) {
     steps.push({ do: "key", key: "Right", hold: 0.2, expect: EDIT, note: "장식주 편집 화면" });
     if (run.removeAll) steps.push({ do: "stop", note: "장식품 모두 해제가 필요해요 (아직 자동화 안 함): R → 장식품 모두 해제 뒤 다시 실행" });
+    // 재고에서 넣는 칸을 먼저 하고, 다른 장비에서 빼 와야 하는 칸은 끝에 모아서 멈춘다 (빼 오기는 아직 자동 아님)
+    const later: string[] = [];
     for (const d of run.decos) {
       const label = `${d.editIndex + 1}번째 줄 ${d.want}`;
-      steps.push({ do: "seek", match: EDIT, target: d.editIndex, max: 30, note: `편집 ${label}` });
       if (d.donor || d.listIndex === null) {
-        steps.push({ do: "stop", note: `${label}: ${d.donor ? `다른 장비(${d.donor})에서 빼 와야 해요` : "목록 위치를 모름"} — 여기서부터 손으로` });
-        break;
+        later.push(`${label} (${d.donor ? `${d.donor} 에서 빼 오기` : "목록 위치 모름"})`);
+        continue;
       }
+      steps.push({ do: "seek", match: EDIT, target: d.editIndex, max: 30, note: `편집 ${label}` });
       const page = Math.floor(d.listIndex / 12) + 1;
       const line = (d.listIndex % 12) + 1;
       steps.push({ do: "key", key: "Space", expect: "PNL_Group12/FSL_List01", note: "장식품 BOX" });
-      steps.push({ do: "unless", match: "sort=기본", note: "정렬 기본 확인", steps: [{ do: "stop", note: "장식품 BOX 정렬이 '기본'이 아니에요" }] });
+      // 정렬이 '기본'이 아니면(스킬로 거른 채 남아 있음) X → 기본값으로 되돌리기
+      steps.push({
+        do: "unless", match: "sort=기본", note: "정렬 기본으로",
+        steps: [
+          { do: "key", key: "X", after: 0.6, note: "조건 정렬" },
+          { do: "until", key: "Down", match: "\\{SELECT\\}[^\\n]*= 기본값으로 되돌리기", max: 8, note: "기본값으로 되돌리기" },
+          { do: "key", key: "Space", expect: "sort=기본", timeout: 2, note: "정렬 기본" },
+          { do: "until", key: "Escape", match: `^(?![\\s\\S]*GUI000027)[\\s\\S]*PNL_Group12/FSL_List01`, max: 2, settle: 0.3, note: "조건 정렬 창 닫기" },
+        ],
+      });
       steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080001 PNL_Group12\\)", missing: 1, target: page, next: "D", prev: "A", note: `목록 ${page}페이지` });
       steps.push({ do: "move", x: 300, y: 254 + 35 * (line - 1), expect: DECO_ITEM(d.want), timeout: 1.5, note: `목록 ${line}번째 줄 ${d.want}` });
       steps.push({ do: "key", key: "Space", expect: `SCG_List03/item${d.editIndex} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
     }
+    if (later.length) steps.push({ do: "stop", note: `손으로 할 장식주: ${later.join(", ")}` });
     steps.push({ do: "key", key: "Left", hold: 0.2, expect: SLOT_LIST, note: "편집 화면 나오기" });
   }
 
