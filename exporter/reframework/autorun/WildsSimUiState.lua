@@ -8,6 +8,7 @@
 -- 저장 파일 (reframework/data/WildsSim/)
 --   ui_state.txt : 보이는 메뉴의 글자·눌림 상태 요약. 내용이 바뀔 때마다 0.25초 간격으로 다시 쓴다.
 --   ui_focus_log.txt : 커서 칸·메뉴 제목이 바뀔 때마다 한 줄씩 쌓인다. 키를 묶어 누른 뒤 한 번에 확인하는 용도.
+--   ui_now.txt : 지금 커서·제목·세부 정보·페이지만 (seq 번호 + 맨 끝 "end"). PC 실행 스크립트(exporter/runner/wilds-run.ps1)가 읽는다.
 --   ui_probe.txt : 보이는 메뉴 목록이 바뀔 때마다 전체 트리(이름·종류·위치)와 메뉴 부품의 필드 값을 자세히 쓴다.
 --                  커서·페이지 번호가 어느 필드에 있는지 찾는 탐색용. 찾고 나면 ui_state.txt 에 그 값만 넣는다.
 --
@@ -18,7 +19,8 @@ local STATE_PATH = "WildsSim/ui_state.txt"
 local PROBE_PATH = "WildsSim/ui_probe.txt"
 local LOG_PATH = "WildsSim/ui_focus_log.txt" -- 커서·메뉴 제목이 바뀔 때마다 한 줄씩 쌓는 기록 (최근 LOG_KEEP 줄)
 local LOG_KEEP = 300
-local READ_EVERY = 15        -- 프레임마다가 아니라 15프레임(약 0.25초)마다 읽는다
+local NOW_PATH = "WildsSim/ui_now.txt" -- 지금 커서·제목·세부 정보·페이지만 담은 작은 파일 (PC 실행 스크립트 wilds-run.ps1 이 0.05초마다 읽는다)
+local READ_EVERY = 8         -- 프레임마다가 아니라 8프레임(약 0.13초)마다 읽는다
 local REFRESH_GUI_EVERY = 60 -- GUI 목록(findComponents)은 60프레임마다 새로 찾는다
 local MAX_NODES = 4000       -- GUI 하나에서 따라갈 최대 부품 수 (무한 반복 방지)
 local MAX_DEPTH = 40
@@ -29,6 +31,7 @@ local state = {
     hide_hud = false, -- 첫 결과를 보고 항상 떠 있는 HUD 이름을 정한 뒤 켠다
     frame = 0,
     seq = 0,
+    now_seq = 0,
     probe_seq = 0,
     guis = {},
     last_text = "",
@@ -391,6 +394,14 @@ local function read_and_write()
         if #extras > 0 then state.log[#state.log + 1] = "    info " .. table.concat(extras, " | ") end
         while #state.log > LOG_KEEP do table.remove(state.log, 1) end
         write_text(LOG_PATH, table.concat(state.log, "\n") .. "\n")
+        -- 실행 스크립트용: 맨 앞 seq 가 바뀌면 화면이 바뀐 것
+        state.now_seq = state.now_seq + 1
+        local now = { "seq " .. state.now_seq, "titles " .. table.concat(titles, " > ") }
+        for _, line in ipairs(focus) do now[#now + 1] = "focus " .. line end
+        if #names > 0 then now[#now + 1] = "detail " .. table.concat(names, " | ") end
+        if #extras > 0 then now[#now + 1] = "info " .. table.concat(extras, " | ") end
+        now[#now + 1] = "end"
+        write_text(NOW_PATH, table.concat(now, "\n") .. "\n")
     end
 
     if text ~= state.last_text then

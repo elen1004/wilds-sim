@@ -106,3 +106,4 @@ F9 덤프가 `equipped.json` 과 함께 `box.json`(장비 상자 전체: 상자 
 - REFramework 메뉴(Script Generated UI → "WildsSim UI State")에서 끄고 켤 수 있어요. 고친 스크립트는 Reset Scripts 를 눌러야 반영돼요.
 - 2026-12-19 장식주 편집·장식품 BOX·스킬 거르기·호석 상자·마이 세트·이름 입력·시작 메뉴(저장)도 파일로 읽히는 것을 확인. 기록에 페이지(`page 지금/전체`), 정렬, 이름 입력칸, 커서 장비 스킬(호석 구별용)을 추가.
   세트 등록 전체 진행 순서: [UI-RUNBOOK.md](UI-RUNBOOK.md)
+  키 누르기와 확인을 PC 안에서 자동으로: [runner/README.md](runner/README.md) (`ui_now.txt` 를 읽는 실행 스크립트)
