@@ -159,7 +159,7 @@ export function gameInfo(data: GameData): GameInfo {
 export type RunInfo = {
   weapon?: { kind: string; index: number; name: string };
   armor: { part: string; index: number; name: string }[];
-  talisman?: { skills: { nameKo: string | null; level: number }[]; filterSkill: string | null; filterIndex: number | null; at: number; sameSkills: number };
+  talisman?: { equipped: boolean; skills: { nameKo: string | null; level: number }[]; filterSkill: string | null; filterIndex: number | null; at: number; sameSkills: number };
   removeAll: boolean;
   decos: { editIndex: number; want: string; listIndex: number | null; donor: string | null }[];
 };
@@ -285,6 +285,7 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
       }
       const key = (i: Item) => (i.skills ?? []).map((s) => `${s.id}:${s.level}`).sort().join(",");
       run.talisman = {
+        equipped: equippedNow.get(it.box) === 6,
         skills: (it.skills ?? []).map((s) => ({ nameKo: s.nameKo, level: s.level })),
         filterSkill: rare?.nameKo ?? null,
         filterIndex: rare?.nameKo && game ? game.talismanSkills.indexOf(rare.nameKo) : null,
