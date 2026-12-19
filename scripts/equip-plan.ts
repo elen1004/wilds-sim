@@ -23,7 +23,8 @@ const EQUIP_ROW: Record<string, number> = { 머리: 2, 몸통: 3, 팔: 4, 허리
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // 첫 칸은 item0 대신 ITM_… 이름이라 번호가 없다 → seek 가 0 으로 읽는다
-const cell = (list: string) => `${list}/(?:item(\\d+)|ITM_\\w+) \\{SELECT\\}`;
+// 이미 장착한 칸은 {DISABLE_SELECT} 로 보인다
+const cell = (list: string) => `${list}/(?:item(\\d+)|ITM_\\w+) \\{(?:DISABLE_)?SELECT\\}`;
 const SLOT_LIST = cell("SCG_List00");
 const BOX = cell("SCG_List01");
 const BOX_PAGE = "page (\\d+)/\\d+ \\(GUI080001 PNL_Group01/PNL_windowAll01\\)";
