@@ -34,11 +34,15 @@ const DECO_ITEM = (want: string) => `PNL_Group12/FSL_List01/Item_\\d+ \\{SELECT\
 const MYSET = cell("PNL_maysetMenu/SCL_List00");
 
 /** 장착 Space. 이미 같은 장비를 끼고 있으면 누르지 않는다 (커서가 장착 중인 칸에서 Space = 벗기기, 2026-12-19 머리가 벗겨짐) */
-function equipSpace(name: string, label: string): Step {
-  return {
+function equipSpace(name: string, label: string): Step[] {
+  return [
+    // 세부 정보의 장착 장비(Group02) 글자가 커서 장비보다 늦게 뜰 수 있어 잠깐 기다린 뒤 판단
+    { do: "sleep", sec: 0.25, note: `${label} 장착 장비 표시 기다리기` },
+    {
     do: "unless", match: `PNL_Group02: ${esc(name)}( \\||\\r?\\n)`, note: `${label}: 이미 장착 중이면 건너뜀`,
     steps: [{ do: "key", key: "Space", expect: `PNL_Group02: ${esc(name)}( \\||\\r?\\n)`, timeout: 3, note: `${label} 장착` }],
-  };
+    },
+  ];
 }
 
 /** 상자 칸: 페이지(Q/E) → 칸(방향키 격자) → 세부 정보 이름 확인 → Space */
@@ -77,7 +81,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "wait", expect: `SCG_List06/\\S+ \\{SELECT\\}[^\\n]*= ${esc(run.weapon.kind)}`, timeout: 1, note: "무기종 이름 확인" });
     steps.push({ do: "key", key: "Space", expect: BOX, note: "무기 상자" });
     steps.push(...boxPick(run.weapon.index, run.weapon.name, esc(run.weapon.name), "무기"));
-    steps.push(equipSpace(run.weapon.name, "무기"));
+    steps.push(...equipSpace(run.weapon.name, "무기"));
     steps.push({ do: "key", key: "Escape", times: 2, gap: 0.35, expect: SLOT_LIST, note: "상자·무기종 닫기" });
   }
 
@@ -86,26 +90,29 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push(toSlot(EQUIP_ROW[a.part], a.part));
     steps.push({ do: "key", key: "Space", expect: BOX, note: `${a.part} 상자` });
     steps.push(...boxPick(a.index, a.name, esc(a.name), a.part));
-    steps.push(equipSpace(a.name, a.part));
+    steps.push(...equipSpace(a.name, a.part));
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기 (두 번 누르면 벗겨짐)" });
   }
 
   // 3. 호석: 가장 드문 스킬로 거른 뒤 예상 칸부터 스킬 글자로 확인
   const t = run.talisman;
-  if (t && t.equipped) {
-    steps.push({ do: "sleep", sec: 0, note: "호석: 이미 장착 중" });
-  } else if (t && t.filterSkill) {
+  if (t && t.filterSkill) {
     const skillRe = "detail [^\\n]*skills:" + t.skills.map((s) => `(?=[^\\n]*${esc(s.nameKo ?? "?")} Lv ${s.level})`).join("");
     steps.push(toSlot(7, "호석"));
     steps.push({ do: "key", key: "Space", expect: BOX, note: "호석 상자" });
-    steps.push({
+    // 상자는 지금 낀 호석 칸({DISABLE_SELECT})에서 열린다 → 그 호석 스킬이 목표와 같으면 바꾸지 않고 닫는다 (덤프가 오래돼도 안전)
+    const talismanSteps: Step[] = [];
+    steps.push({ do: "sleep", sec: 0.4, note: "호석 세부 정보 기다리기" });
+    steps.push({ do: "unless", match: `SCG_List01/\\S+ \\{DISABLE_SELECT\\}[\\s\\S]*${skillRe}`, note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
+    steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기" });
+    const push = (...x: Step[]) => talismanSteps.push(...x);
+    push({
       do: "unless", match: `sort=${esc(t.filterSkill)}`, note: `호석 거르기: ${t.filterSkill}`,
       steps: [
         { do: "key", key: "X", expect: "Item_\\d+ \\{SELECT\\}", note: "조건 정렬" },
         // 조건 정렬 항목은 상자마다 다름 (호석: 희귀도·슬롯 레벨·슬롯 수·즐겨찾기·장비 스킬·기본값) → 글자로 찾는다
         { do: "until", key: "Down", match: "GUI000027 [^\\n]*\\{SELECT\\}[^\\n]*= 장비 스킬", max: 8, note: "장비 스킬" },
         { do: "key", key: "Space", after: 0.6, note: "스킬 목록" },
-        // 스킬 목록 페이지 번호 위치는 아직 모름 → 줄을 내려가며 찾고, 없으면 다음 페이지
         // 스킬 목록: 한 페이지 16줄, 줄 번호(Item_N)는 페이지마다 0부터, 페이지 표시 "page N/8 (GUI000027 PNL_Group01)" (2026-12-19 확인)
         ...(t.filterIndex !== null && t.filterIndex >= 0
           ? [
@@ -118,16 +125,15 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
         { do: "key", key: "Escape", times: 2, gap: 0.35, expect: BOX, note: "스킬 목록·조건 정렬 닫기" },
       ],
     });
-    steps.push({ do: "page", match: BOX_PAGE, missing: 1, target: 1, next: "E", prev: "Q", note: "거른 상자 1페이지" });
+    push({ do: "page", match: BOX_PAGE, missing: 1, target: 1, next: "E", prev: "Q", note: "거른 상자 1페이지" });
     const at = Math.max(0, t.at);
     // 예상 칸부터 앞뒤로 훑는다 (고정 호석 때문에 한두 칸 밀릴 수 있음)
     const order = [at, at + 1, at - 1, at + 2, at - 2, at + 3].filter((x) => x >= 0 && x < 54);
-    steps.push({ do: "scan", match: BOX, cells: order, cols: 6, expect: skillRe, note: `호석 찾기 (예상 ${Math.floor(at / 6) + 1}행 ${(at % 6) + 1}열)` });
+    push({ do: "scan", match: BOX, cells: order, cols: 6, expect: skillRe, note: `호석 찾기 (예상 ${Math.floor(at / 6) + 1}행 ${(at % 6) + 1}열)` });
     if (t.sameSkills > 1) {
       warnings.push(`스킬이 같은 호석이 ${t.sameSkills}개 있어요. 슬롯 모양은 화면 글자로 구별이 안 되니 장착 뒤 장식주 단계에서 확인해요.`);
     }
-    steps.push({ do: "key", key: "Space", expect: "PNL_Group02: ", timeout: 3, note: "호석 장착" });
-    steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기" });
+    push({ do: "key", key: "Space", after: 0.5, note: "호석 장착" });
   }
 
   // 4. 장식주
@@ -173,18 +179,20 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "key", key: "BackSpace", times: 14, gap: 0.05, hold: 0.06, after: 0.3, note: "이름 지우기" });
     steps.push({ do: "type", text: name, expect: `input=${esc(name.slice(0, 6))}`, timeout: 2, note: `이름 입력: ${name}` });
     steps.push({ do: "until", key: "Return", match: `\\{SELECT\\}[^\\n]*= ${esc(name.slice(0, 6))}[^\\n|]*\\| ${slot}\\b`, max: 4, note: "이름 확정 (IME 때문에 여러 번 필요할 수 있음)" });
-    steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "마이 세트 닫기" });
+    // 마이 세트 창이 떠 있는 동안에도 장비 칸 커서가 보이므로, 마이 세트 창이 사라진 것까지 확인한다
+    steps.push({ do: "key", key: "Escape", expect: `^(?![\\s\\S]*PNL_maysetMenu)[\\s\\S]*${SLOT_LIST}`, note: "마이 세트 닫기" });
   }
 
   // 7. 게임 저장
   if (opts.save) {
-    steps.push({ do: "key", key: "Escape", expect: "titles 베이스캠프 메뉴", note: "장비 변경 닫기" });
-    steps.push({ do: "key", key: "Escape", after: 1.0, note: "캠프 메뉴 닫기" });
-    steps.push({ do: "key", key: "Escape", expect: "GUI030000", note: "시작 메뉴" });
-    steps.push({ do: "key", key: "Q", after: 0.6, note: "시스템 탭" });
+    // 장비 변경 → 캠프 메뉴 → 필드 → 시작 메뉴: 화면 전환이 느릴 수 있어 Esc 하나마다 화면이 바뀌길 기다린다
+    steps.push({ do: "until", key: "Escape", match: "titles 베이스캠프 메뉴\\r?\\n", max: 3, settle: 0.4, note: "장비 변경 닫기" });
+    steps.push({ do: "until", key: "Escape", match: "GUI030000 ", max: 6, settle: 0.6, note: "캠프 메뉴 닫고 시작 메뉴 열기" });
+    // 시작 메뉴 탭(SCG_00/itemN): 열릴 때마다 탭이 다를 수 있음. 저장이 있는 탭 = item4 (2026-12-19 확인, item3 = 커뮤니케이션)
+    steps.push({ do: "seek", match: "GUI030000 PNL_Group00/ICL_List00/SCG_00/(?:item(\\d+)|ITM_\\w+) \\{SELECT\\}", target: 4, next: "E", prev: "Q", max: 8, note: "시스템 탭" });
     steps.push({ do: "until", key: "Down", match: "SCL_list_Main/\\S+ \\{SELECT\\}[^\\n]*= 저장\\r?\\n", max: 12, note: "저장" });
     steps.push({ do: "key", key: "Space", expect: "GUI000003 [^\\n]*= 네", note: "저장 확인창" });
-    steps.push({ do: "key", key: "F", expect: "= 저장[^\\n]*$|DISABLE_SELECT\\}[^\\n]*= 저장", note: "저장 시작" });
+    steps.push({ do: "key", key: "F", expect: "DISABLE_SELECT\\}[^\\n]*= 저장", timeout: 4, note: "저장 시작" });
     steps.push({ do: "wait", expect: "SCL_list_Main/\\S+ \\{SELECT\\} [^\\n]*= 저장\\r?\\n", timeout: 40, note: "저장 끝 (약 13초)" });
     steps.push({ do: "key", key: "Escape", after: 0.5, note: "시작 메뉴 닫기" });
   }

@@ -283,7 +283,8 @@ function Run-Steps($steps, [string]$prefix) {
           $sq = (Read-Now).seq
           Press $s.key
           [void](Wait-Change $sq 0.8)
-          Start-Sleep -Milliseconds 30
+          # settle: 화면 전환이 느린 곳(메뉴 닫기 등)에서 다음 판단 전에 더 기다림
+          Start-Sleep -Milliseconds ([int](30 + 1000 * [double](Get-Prop $s "settle" 0)))
         }
         if (-not $ok) { throw [StopRun]::new("until: $max 번 눌러도 안 맞음 ($($s.match))") }
       }
