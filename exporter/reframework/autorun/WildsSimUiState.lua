@@ -12,7 +12,7 @@
 --   ui_probe.txt : 보이는 메뉴 목록이 바뀔 때마다 전체 트리(이름·종류·위치)와 메뉴 부품의 필드 값을 자세히 쓴다.
 --                  커서·페이지 번호가 어느 필드에 있는지 찾는 탐색용. 찾고 나면 ui_state.txt 에 그 값만 넣는다.
 --
--- 사용법: autorun 폴더에 넣으면 자동으로 돈다. Insert → Script Generated UI → "WildsSim UI State" 에서 끄고 켤 수 있다.
+-- 사용법: autorun 폴더에 넣으면 자동으로 돈다. 메뉴(캠프·장비·시작 메뉴·확인창)가 열려 있을 때만 읽는다. REFramework 메뉴 → Script Generated UI → "WildsSim UI State" 에서 끄고 켤 수 있다.
 
 local SCRIPT_NAME = "WildsSim UI State"
 local STATE_PATH = "WildsSim/ui_state.txt"
@@ -27,7 +27,8 @@ local MAX_DEPTH = 40
 
 local state = {
     enabled = true,
-    probe_enabled = true,
+    probe_enabled = false, -- 새 화면을 조사할 때만 켠다 (메뉴가 바뀔 때마다 큰 파일을 써서 게임이 끊길 수 있음)
+    menu_active = false,
     hide_hud = false, -- 첫 결과를 보고 항상 떠 있는 HUD 이름을 정한 뒤 켠다
     frame = 0,
     seq = 0,
@@ -41,6 +42,16 @@ local state = {
     message = "Not written yet.",
     pending_probe = false,
 }
+
+-- 이 GUI 중 하나라도 보일 때만 읽는다 (사냥 중 HUD 만 있을 땐 아무것도 안 함 → 랙 방지, 2026-12-19)
+-- GUI08 장비, GUI09 캠프 메뉴, GUI03 시작 메뉴, GUI0000xx 확인창·정렬·이름 입력 등 공용 창
+local MENU_PATTERNS = { "^GUI08", "^GUI09", "^GUI03", "^GUI00000[237]$", "^GUI000027$" }
+local function is_menu(name)
+    for _, pat in ipairs(MENU_PATTERNS) do
+        if name:find(pat) then return true end
+    end
+    return false
+end
 
 -- 항상 떠 있는 HUD 로 보이는 GUI 오브젝트 이름 (hide_hud 켤 때만 뺀다). 첫 결과를 보고 채운다.
 local HUD_NAMES = {}
@@ -326,6 +337,22 @@ end
 
 local function read_and_write()
     local list = visible_guis()
+    local active = false
+    for _, item in ipairs(list) do
+        if is_menu(item.name) then active = true; break end
+    end
+    if not active then
+        if state.menu_active then
+            -- 메뉴가 닫힘: 실행 스크립트가 알 수 있게 빈 화면을 한 번 쓰고 쉰다
+            state.menu_active = false
+            state.last_focus = ""
+            state.now_seq = state.now_seq + 1
+            write_text(NOW_PATH, "seq " .. state.now_seq .. "\ntitles \nend\n")
+            state.message = "No menu open (idle)."
+        end
+        return
+    end
+    state.menu_active = true
     local names = {}
     for _, item in ipairs(list) do names[#names + 1] = item.name end
     local gui_key = table.concat(names, ",")
