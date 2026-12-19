@@ -199,6 +199,10 @@ export function DamageSettingsEditor({
             식사 공격력 <input type="number" min={0} max={50} value={settings.mealAttack} onChange={(e) => edit({ mealAttack: Number(e.target.value) || 0 })} />
             <span className="muted"> 식사 효과 (수련장 실측 +5, 안 먹으면 0)</span>
           </label>
+          <label className="num-row">
+            괴력의 씨앗 공격력 <input type="number" min={0} max={50} value={settings.seedAttack ?? 10} onChange={(e) => edit({ seedAttack: Number(e.target.value) || 0 })} />
+            <span className="muted"> 암기소의 힘과 겹쳐 큰 쪽만 남음 → 암기소의 힘은 이 값을 뺀 만큼만 계산 (안 먹으면 0)</span>
+          </label>
           <h3>다른 조건</h3>
           {CONDITIONS.filter((c) => !active.includes(c.id)).map(slider)}
           <button type="button" className="ghost" onClick={() => setSettings(() => defaultDamageSettings())}>
