@@ -58,7 +58,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   const toSlot = (row: number, label: string): Step => ({ do: "seek", match: SLOT_LIST, target: row, note: `장비 칸: ${label}` });
 
   // 0. 시작: 상자·목록이 열려 있으면 Esc 로 장비 칸 목록(또는 캠프 메뉴)까지 돌아가고, 캠프 메뉴면 장비 변경으로
-  steps.push({ do: "until", key: "Escape", match: `${SLOT_LIST}|(?m)^titles 베이스캠프 메뉴\\s*$`, max: 4, note: "장비 칸 목록까지 돌아가기" });
+  steps.push({ do: "until", key: "Escape", match: `${SLOT_LIST}|titles 베이스캠프 메뉴\\r?\\n`, max: 4, note: "장비 칸 목록까지 돌아가기" });
   steps.push({
     do: "unless", match: "titles 장비 변경", note: "장비 변경 화면 열기",
     steps: [
