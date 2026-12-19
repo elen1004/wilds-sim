@@ -101,10 +101,10 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     const skillRe = "detail [^\\n]*skills:" + t.skills.map((s) => `(?=[^\\n]*${esc(s.nameKo ?? "?")} Lv ${s.level})`).join("");
     steps.push(toSlot(7, "호석"));
     steps.push({ do: "key", key: "Space", expect: BOX, note: "호석 상자" });
-    // 상자는 지금 낀 호석 칸({DISABLE_SELECT})에서 열린다 → 그 호석 스킬이 목표와 같으면 바꾸지 않고 닫는다 (덤프가 오래돼도 안전)
+    // 상자는 지금 낀 호석 칸에서 열린다(호석은 무기와 달리 {SELECT} 로 보임) → 연 직후 장착 호석(Group02)이 있고 커서 스킬이 목표와 같으면 바꾸지 않고 닫는다. 장착 중인 칸에서 Space = 벗기기
     const talismanSteps: Step[] = [];
     steps.push({ do: "sleep", sec: 0.4, note: "호석 세부 정보 기다리기" });
-    steps.push({ do: "unless", match: `SCG_List01/\\S+ \\{DISABLE_SELECT\\}[\\s\\S]*${skillRe}`, note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
+    steps.push({ do: "unless", match: skillRe.replace("detail ", "detail PNL_Group02: "), note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기" });
     const push = (...x: Step[]) => talismanSteps.push(...x);
     push({
