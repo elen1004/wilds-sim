@@ -1,0 +1,351 @@
+-- WildsSim 게임 화면 상태 내보내기 (REFramework 스크립트, 몬스터헌터 와일즈)
+--
+-- 지금 화면에 떠 있는 게임 메뉴(GUI)의 글자와 상태를 텍스트 파일로 계속 저장한다.
+-- 컴퓨터 사용으로 장비를 끼울 때 스크린샷 대신 이 파일을 읽어 "지금 어느 메뉴, 어느 칸, 무슨 이름"인지 확인하려고 만든 것.
+-- (일반 프로그램의 접근성 트리를 게임 안에서 직접 만드는 셈)
+-- ★ 읽기 전용: 게임 값을 읽는 함수(get_*)만 부른다. 화면·장비·세이브를 바꾸는 함수는 쓰지 않는다.
+--
+-- 저장 파일 (reframework/data/WildsSim/)
+--   ui_state.txt : 보이는 메뉴의 글자·눌림 상태 요약. 내용이 바뀔 때마다 0.25초 간격으로 다시 쓴다.
+--   ui_probe.txt : 보이는 메뉴 목록이 바뀔 때마다 전체 트리(이름·종류·위치)와 메뉴 부품의 필드 값을 자세히 쓴다.
+--                  커서·페이지 번호가 어느 필드에 있는지 찾는 탐색용. 찾고 나면 ui_state.txt 에 그 값만 넣는다.
+--
+-- 사용법: autorun 폴더에 넣으면 자동으로 돈다. Insert → Script Generated UI → "WildsSim UI State" 에서 끄고 켤 수 있다.
+
+local SCRIPT_NAME = "WildsSim UI State"
+local STATE_PATH = "WildsSim/ui_state.txt"
+local PROBE_PATH = "WildsSim/ui_probe.txt"
+local READ_EVERY = 15        -- 프레임마다가 아니라 15프레임(약 0.25초)마다 읽는다
+local REFRESH_GUI_EVERY = 60 -- GUI 목록(findComponents)은 60프레임마다 새로 찾는다
+local MAX_NODES = 4000       -- GUI 하나에서 따라갈 최대 부품 수 (무한 반복 방지)
+local MAX_DEPTH = 40
+
+local state = {
+    enabled = true,
+    probe_enabled = true,
+    hide_hud = false, -- 첫 결과를 보고 항상 떠 있는 HUD 이름을 정한 뒤 켠다
+    frame = 0,
+    seq = 0,
+    probe_seq = 0,
+    guis = {},
+    last_text = "",
+    last_gui_key = "",
+    message = "Not written yet.",
+    pending_probe = false,
+}
+
+-- 항상 떠 있는 HUD 로 보이는 GUI 오브젝트 이름 (hide_hud 켤 때만 뺀다). 첫 결과를 보고 채운다.
+local HUD_NAMES = {}
+
+------------------------------------------------------------------------
+-- 읽기 도우미 (모두 pcall)
+------------------------------------------------------------------------
+
+local function try_call(obj, name, ...)
+    if obj == nil then return nil end
+    local args = { ... }
+    local ok, value = pcall(function() return obj:call(name, table.unpack(args)) end)
+    if ok then return value end
+    return nil
+end
+
+local function type_name(obj, full)
+    if obj == nil then return "?" end
+    local ok, td = pcall(function() return obj:get_type_definition() end)
+    if not ok or td == nil then return "?" end
+    local nok, name = pcall(function() return full and td:get_full_name() or td:get_name() end)
+    return nok and name or "?"
+end
+
+local function clean_text(value)
+    if value == nil then return nil end
+    local s = tostring(value)
+    s = s:gsub("<[^>]*>", ""):gsub("[\r\n]+", " / "):gsub("%s+", " ")
+    s = s:match("^%s*(.-)%s*$")
+    if s == "" then return nil end
+    return s
+end
+
+local function text_of(obj)
+    -- via.gui.Text 는 get_Message, 일부 판은 get_Text
+    local msg = try_call(obj, "get_Message")
+    if msg == nil then msg = try_call(obj, "get_Text") end
+    return clean_text(msg)
+end
+
+local function position_of(obj)
+    local pos = try_call(obj, "get_Position")
+    if pos == nil then return nil end
+    local ok, x, y = pcall(function() return pos.x, pos.y end)
+    if ok and type(x) == "number" and type(y) == "number" then
+        return string.format("%.0f,%.0f", x, y)
+    end
+    return nil
+end
+
+local function get_scene()
+    local ok, scene = pcall(function()
+        local sm = sdk.get_native_singleton("via.SceneManager")
+        local smt = sdk.find_type_definition("via.SceneManager")
+        return sdk.call_native_func(sm, smt, "get_CurrentScene()")
+    end)
+    if ok then return scene end
+    return nil
+end
+
+local function array_items(arr)
+    local out = {}
+    if arr == nil then return out end
+    local ok, n = pcall(function() return arr:get_size() end)
+    if not ok or type(n) ~= "number" then
+        local lok, elements = pcall(function() return arr:get_elements() end)
+        if lok and type(elements) == "table" then return elements end
+        return out
+    end
+    for i = 0, n - 1 do
+        local eok, item = pcall(function() return arr:get_element(i) end)
+        if eok and item ~= nil then out[#out + 1] = item end
+    end
+    return out
+end
+
+local function find_guis()
+    local scene = get_scene()
+    if scene == nil then return {} end
+    local ok, arr = pcall(function()
+        return scene:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
+    end)
+    if not ok then return {} end
+    return array_items(arr)
+end
+
+local function gui_name(gui)
+    local go = try_call(gui, "get_GameObject")
+    return tostring(try_call(go, "get_Name") or "?"), go
+end
+
+local function gui_visible(gui)
+    if try_call(gui, "get_Enabled") == false then return false end
+    local go = try_call(gui, "get_GameObject")
+    if go ~= nil and try_call(go, "get_DrawSelf") == false then return false end
+    local view = try_call(gui, "get_View")
+    if view == nil then return false end
+    if try_call(view, "get_Visible") == false then return false end
+    return true
+end
+
+------------------------------------------------------------------------
+-- 트리 읽기
+------------------------------------------------------------------------
+
+-- 요약: 글자가 있는 부품과, 기본이 아닌 상태(눌림·선택 등)인 Control 만 남긴다
+local function walk_compact(obj, depth, path, out, budget)
+    while obj ~= nil and budget.n > 0 and depth <= MAX_DEPTH do
+        budget.n = budget.n - 1
+        if try_call(obj, "get_Visible") ~= false then
+            local name = tostring(try_call(obj, "get_Name") or "?")
+            local here = path == "" and name or (path .. "/" .. name)
+            local txt = text_of(obj)
+            local ps = try_call(obj, "get_PlayState")
+            ps = ps and tostring(ps) or nil
+            local interesting_state = ps and ps ~= "" and not ps:upper():find("DEFAULT") and not ps:upper():find("WAIT") and not ps:upper():find("NONE")
+            if txt or interesting_state then
+                local line = here
+                if interesting_state then line = line .. " {" .. ps .. "}" end
+                if txt then line = line .. " = " .. txt end
+                out[#out + 1] = line
+            end
+            walk_compact(try_call(obj, "get_Child"), depth + 1, here, out, budget)
+        end
+        obj = try_call(obj, "get_Next")
+    end
+end
+
+-- 자세히: 보이는 부품 전부 (이름 [종류] 위치 {상태} = 글자)
+local function walk_full(obj, depth, out, budget)
+    while obj ~= nil and budget.n > 0 and depth <= MAX_DEPTH do
+        budget.n = budget.n - 1
+        local visible = try_call(obj, "get_Visible")
+        local name = tostring(try_call(obj, "get_Name") or "?")
+        local line = string.rep("  ", depth) .. name .. " [" .. type_name(obj) .. "]"
+        local pos = position_of(obj)
+        if pos then line = line .. " @" .. pos end
+        local ps = try_call(obj, "get_PlayState")
+        if ps and tostring(ps) ~= "" then line = line .. " {" .. tostring(ps) .. "}" end
+        local txt = text_of(obj)
+        if txt then line = line .. " = " .. txt end
+        if visible == false then
+            out[#out + 1] = line .. " (hidden)"
+        else
+            out[#out + 1] = line
+            walk_full(try_call(obj, "get_Child"), depth + 1, out, budget)
+        end
+        obj = try_call(obj, "get_Next")
+    end
+end
+
+-- 메뉴 부품(app.GUI…)의 필드 값. 커서·페이지·선택 번호 후보를 찾는 용도
+local function field_dump(obj, out, indent)
+    local ok, td = pcall(function() return obj:get_type_definition() end)
+    if not ok or td == nil then return end
+    local level = 0
+    while td ~= nil and level < 5 do
+        local tname = td:get_full_name()
+        if tname:find("^via%.") or tname:find("^System%.") then break end
+        out[#out + 1] = indent .. "<" .. tname .. ">"
+        local fok, fields = pcall(function() return td:get_fields() end)
+        if fok and fields then
+            for _, f in ipairs(fields) do
+                local sok, is_static = pcall(function() return f:is_static() end)
+                if not (sok and is_static) then
+                    local fname = f:get_name()
+                    local ftype = "?"
+                    pcall(function() ftype = f:get_type():get_full_name() end)
+                    local vok, v = pcall(function() return obj:get_field(fname) end)
+                    local shown
+                    if not vok then
+                        shown = "(err)"
+                    elseif v == nil then
+                        shown = "nil"
+                    elseif type(v) == "number" or type(v) == "boolean" or type(v) == "string" then
+                        shown = tostring(v)
+                    else
+                        local inner = nil
+                        pcall(function() inner = v:get_field("m_value") end)
+                        if type(inner) == "number" or type(inner) == "boolean" then
+                            shown = tostring(inner)
+                        else
+                            local count = try_call(v, "get_Count")
+                            if count == nil then pcall(function() count = v:get_size() end) end
+                            shown = "<" .. type_name(v, true) .. ">" .. (type(count) == "number" and (" count=" .. count) or "")
+                        end
+                    end
+                    out[#out + 1] = indent .. "  " .. fname .. " : " .. ftype .. " = " .. shown
+                end
+            end
+        end
+        local pok, parent = pcall(function() return td:get_parent_type() end)
+        td = pok and parent or nil
+        level = level + 1
+    end
+end
+
+------------------------------------------------------------------------
+-- 파일 쓰기
+------------------------------------------------------------------------
+
+local function write_text(path, text)
+    if type(fs) == "table" and type(fs.write) == "function" then
+        local ok = pcall(fs.write, path, text)
+        if ok then return true end
+    end
+    -- fs.write 가 없는 판: json 으로 줄 목록을 저장
+    local lines = {}
+    for line in (text .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+    return json.dump_file(path:gsub("%.txt$", ".json"), { lines = lines }) ~= false
+end
+
+local function now_text()
+    local ok, s = pcall(function() return os.date("%Y-%m-%d %H:%M:%S") end)
+    if ok and s then return s end
+    return string.format("clock %.2f", os.clock())
+end
+
+local function visible_guis()
+    local list = {}
+    for _, gui in ipairs(state.guis) do
+        if gui_visible(gui) then
+            local name, go = gui_name(gui)
+            if not (state.hide_hud and HUD_NAMES[name]) then
+                list[#list + 1] = { gui = gui, name = name, go = go }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    return list
+end
+
+local function write_probe(list)
+    local out = { "# WildsSim UI probe " .. now_text() .. "  (probe #" .. state.probe_seq .. ")", "" }
+    for _, item in ipairs(list) do
+        out[#out + 1] = "=== GUI " .. item.name .. " ==="
+        -- 같은 게임 오브젝트에 붙은 부품들 (app.GUI… 가 메뉴 논리)
+        local comps = array_items(try_call(item.go, "get_Components"))
+        for _, comp in ipairs(comps) do
+            local tn = type_name(comp, true)
+            if not tn:find("^via%.") then
+                field_dump(comp, out, "  ")
+            else
+                out[#out + 1] = "  <" .. tn .. ">"
+            end
+        end
+        out[#out + 1] = "  --- tree ---"
+        local budget = { n = MAX_NODES }
+        walk_full(try_call(item.gui, "get_View"), 1, out, budget)
+        if budget.n <= 0 then out[#out + 1] = "  (node limit reached)" end
+        out[#out + 1] = ""
+    end
+    write_text(PROBE_PATH, table.concat(out, "\n"))
+end
+
+local function read_and_write()
+    local list = visible_guis()
+    local names = {}
+    for _, item in ipairs(list) do names[#names + 1] = item.name end
+    local gui_key = table.concat(names, ",")
+
+    local body = {}
+    for _, item in ipairs(list) do
+        body[#body + 1] = "[" .. item.name .. "]"
+        local lines = {}
+        local budget = { n = MAX_NODES }
+        walk_compact(try_call(item.gui, "get_View"), 0, "", lines, budget)
+        for _, line in ipairs(lines) do body[#body + 1] = "  " .. line end
+    end
+    local text = table.concat(body, "\n")
+
+    if text ~= state.last_text then
+        state.seq = state.seq + 1
+        state.last_text = text
+        local header = string.format("# WildsSim UI state #%d  %s  guis=%d\n# visible: %s\n", state.seq, now_text(), #list, gui_key)
+        write_text(STATE_PATH, header .. text .. "\n")
+        state.message = string.format("state #%d written (%d GUIs)", state.seq, #list)
+    end
+
+    if state.probe_enabled and (gui_key ~= state.last_gui_key or state.pending_probe) then
+        state.last_gui_key = gui_key
+        state.pending_probe = false
+        state.probe_seq = state.probe_seq + 1
+        pcall(write_probe, list)
+    end
+end
+
+local function tick()
+    if not state.enabled then return end
+    state.frame = state.frame + 1
+    if state.frame % REFRESH_GUI_EVERY == 1 or #state.guis == 0 and state.frame % READ_EVERY == 0 then
+        state.guis = find_guis()
+    end
+    if state.frame % READ_EVERY ~= 0 then return end
+    local ok, err = pcall(read_and_write)
+    if not ok then state.message = "Error: " .. tostring(err) end
+end
+
+local hooked = false
+if re.on_pre_application_entry then hooked = pcall(re.on_pre_application_entry, "UpdateBehavior", tick) end
+if not hooked then re.on_frame(tick) end
+
+re.on_draw_ui(function()
+    if not imgui.tree_node(SCRIPT_NAME) then return end
+    imgui.text("Writes visible menu text to reframework/data/" .. STATE_PATH .. " (read-only).")
+    local c1, v1 = imgui.checkbox("Enabled", state.enabled)
+    if c1 then state.enabled = v1 end
+    local c2, v2 = imgui.checkbox("Write probe on menu change", state.probe_enabled)
+    if c2 then state.probe_enabled = v2 end
+    local c3, v3 = imgui.checkbox("Hide HUD", state.hide_hud)
+    if c3 then state.hide_hud = v3 end
+    if imgui.button("Write probe now") then state.pending_probe = true end
+    imgui.text(string.format("GUIs found: %d", #state.guis))
+    imgui.text(state.message)
+    imgui.tree_pop()
+end)
