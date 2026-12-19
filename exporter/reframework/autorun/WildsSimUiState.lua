@@ -180,7 +180,8 @@ local function walk_compact(obj, depth, path, out, budget, focus, gui_label)
                 if txt then line = line .. " = " .. txt end
                 out[#out + 1] = line
             end
-            if ps:upper():find("SELECT") and type_name(obj) == "SelectItem" then
+            -- 페이지 점(ITM_Dot) 같은 장식용 칸은 빼고, 목록 칸만 커서로 본다
+            if ps:upper():find("SELECT") and not name:find("^ITM_Dot") and type_name(obj) == "SelectItem" then
                 local texts = {}
                 collect_texts(try_call(obj, "get_Child"), 0, texts, { n = 300 })
                 local pos = position_of(obj)
@@ -344,19 +345,20 @@ local function read_and_write()
     local text = table.concat(head, "\n") .. "\n" .. table.concat(body, "\n")
 
     -- 커서 기록: 키 여러 개를 한 번에 누른 뒤 이 파일 하나로 각 단계를 확인할 수 있게
-    local titles = {}
+    local titles, names = {}, {}
     for _, line in ipairs(body) do
         local t = line:match("txt_title0%d = (.+)$")
         if t then titles[#titles + 1] = t end
+        -- 세부 정보 창의 장비 이름 (Group00 = 커서가 가리키는 장비, Group02 = 지금 장착한 장비)
+        local g, n = line:match("(PNL_Group%d+)/.-PNL_status_equipName/txt_name = (.+)$")
+        if g then names[#names + 1] = g .. ": " .. n end
     end
-    local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ")
+    local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ") .. " || " .. table.concat(names, " | ")
     if focus_key ~= state.last_focus then
         state.last_focus = focus_key
-        local stamp = now_text()
-        local ok, ms = pcall(function() return math.floor((os.clock() % 1) * 1000) end)
-        if ok then stamp = stamp .. string.format(".%03d", ms) end
-        state.log[#state.log + 1] = "@" .. stamp .. " [" .. table.concat(titles, " > ") .. "]"
+        state.log[#state.log + 1] = string.format("@%s f%d [%s]", now_text(), state.frame, table.concat(titles, " > "))
         for _, line in ipairs(focus) do state.log[#state.log + 1] = "    " .. line end
+        if #names > 0 then state.log[#state.log + 1] = "    detail " .. table.concat(names, " | ") end
         while #state.log > LOG_KEEP do table.remove(state.log, 1) end
         write_text(LOG_PATH, table.concat(state.log, "\n") .. "\n")
     end
