@@ -173,18 +173,19 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "key", key: "BackSpace", times: 14, gap: 0.05, hold: 0.06, after: 0.3, note: "이름 지우기" });
     steps.push({ do: "type", text: name, expect: `input=${esc(name.slice(0, 6))}`, timeout: 2, note: `이름 입력: ${name}` });
     steps.push({ do: "until", key: "Return", match: `\\{SELECT\\}[^\\n]*= ${esc(name.slice(0, 6))}[^\\n|]*\\| ${slot}\\b`, max: 4, note: "이름 확정 (IME 때문에 여러 번 필요할 수 있음)" });
-    steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "마이 세트 닫기" });
+    // 마이 세트 창이 떠 있는 동안에도 장비 칸 커서가 보이므로, 마이 세트 창이 사라진 것까지 확인한다
+    steps.push({ do: "key", key: "Escape", expect: `^(?![\\s\\S]*PNL_maysetMenu)[\\s\\S]*${SLOT_LIST}`, note: "마이 세트 닫기" });
   }
 
   // 7. 게임 저장
   if (opts.save) {
-    steps.push({ do: "key", key: "Escape", expect: "titles 베이스캠프 메뉴", note: "장비 변경 닫기" });
-    steps.push({ do: "key", key: "Escape", after: 1.0, note: "캠프 메뉴 닫기" });
-    steps.push({ do: "key", key: "Escape", expect: "GUI030000", note: "시작 메뉴" });
-    steps.push({ do: "key", key: "Q", after: 0.6, note: "시스템 탭" });
+    // 장비 변경 → 캠프 메뉴 → 필드 → 시작 메뉴: 화면 전환이 느릴 수 있어 Esc 하나마다 화면이 바뀌길 기다린다
+    steps.push({ do: "until", key: "Escape", match: "titles 베이스캠프 메뉴\\r?\\n", max: 3, settle: 0.4, note: "장비 변경 닫기" });
+    steps.push({ do: "until", key: "Escape", match: "GUI030000 ", max: 6, settle: 0.6, note: "캠프 메뉴 닫고 시작 메뉴 열기" });
+    steps.push({ do: "key", key: "Q", after: 0.6, note: "시스템 탭 (ui_now 에는 커서 칸만 보여서 탭 확인은 생략)" });
     steps.push({ do: "until", key: "Down", match: "SCL_list_Main/\\S+ \\{SELECT\\}[^\\n]*= 저장\\r?\\n", max: 12, note: "저장" });
     steps.push({ do: "key", key: "Space", expect: "GUI000003 [^\\n]*= 네", note: "저장 확인창" });
-    steps.push({ do: "key", key: "F", expect: "= 저장[^\\n]*$|DISABLE_SELECT\\}[^\\n]*= 저장", note: "저장 시작" });
+    steps.push({ do: "key", key: "F", expect: "DISABLE_SELECT\\}[^\\n]*= 저장", timeout: 4, note: "저장 시작" });
     steps.push({ do: "wait", expect: "SCL_list_Main/\\S+ \\{SELECT\\} [^\\n]*= 저장\\r?\\n", timeout: 40, note: "저장 끝 (약 13초)" });
     steps.push({ do: "key", key: "Escape", after: 0.5, note: "시작 메뉴 닫기" });
   }
