@@ -2,7 +2,7 @@
 
 **사이트: https://elen1004.github.io/wilds-sim/** (main 에 올리면 자동 배포)
 
-기획: [PLAN.md](PLAN.md) · 게임 호석 내보내기: [exporter/README.md](exporter/README.md)
+기획: [PLAN.md](PLAN.md) · 게임 호석 내보내기: [exporter/README.md](exporter/README.md) · 게임 화면 상태 파일(컴퓨터 사용 고속화, 2026-12-19): [exporter/README.md](exporter/README.md#게임-화면-상태-파일-컴퓨터-사용-고속화-2026-12-19)
 
 ## 폰에 앱처럼 설치하기 (안드로이드)
 
