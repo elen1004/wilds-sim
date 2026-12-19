@@ -62,7 +62,8 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   const toSlot = (row: number, label: string): Step => ({ do: "seek", match: SLOT_LIST, target: row, note: `장비 칸: ${label}` });
 
   // 0. 시작: 상자·목록이 열려 있으면 Esc 로 장비 칸 목록(또는 캠프 메뉴)까지 돌아가고, 캠프 메뉴면 장비 변경으로
-  steps.push({ do: "until", key: "Escape", match: `${SLOT_LIST}|titles 베이스캠프 메뉴\\r?\\n`, max: 4, note: "장비 칸 목록까지 돌아가기" });
+  // 장식주 편집·상자·목록이 떠 있어도 장비 칸 커서는 보이므로, 그런 창이 하나도 없을 때까지 Esc
+  steps.push({ do: "until", key: "Escape", match: `^(?![\\s\\S]*(?:SCG_List03|SCG_List01|SCG_List06|PNL_Group12/FSL|GUI000027|PNL_maysetMenu))[\\s\\S]*${SLOT_LIST}|titles 베이스캠프 메뉴\\r?\\n`, max: 5, settle: 0.3, note: "장비 칸 목록까지 돌아가기" });
   steps.push({
     do: "unless", match: "titles 장비 변경", note: "장비 변경 화면 열기",
     steps: [
@@ -151,6 +152,12 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
       steps.push({ do: "seek", match: EDIT, target: d.editIndex, max: 30, note: `편집 ${label}` });
       const page = Math.floor(d.listIndex / 12) + 1;
       const line = (d.listIndex % 12) + 1;
+      // 다른 장식주가 들어 있는 칸은 목록에서 골라도 바뀌지 않았다(2026-12-19 화염-속회주 → 공격주Ⅲ 실패) → 먼저 X 로 해제해 빈 칸으로
+      const editCell = `SCG_List03/${d.editIndex === 0 ? "ITM_\\w+" : `item${d.editIndex}`}`;
+      steps.push({
+        do: "unless", match: `${editCell} \\{SELECT\\} @[\\d,]+\\r?\\n`, note: "빈 칸이 아니면 해제",
+        steps: [{ do: "key", key: "X", expect: `${editCell} \\{SELECT\\} @[\\d,]+\\r?\\n`, timeout: 2, note: `${d.editIndex + 1}번째 줄 장식주 해제` }],
+      });
       steps.push({ do: "key", key: "Space", expect: "PNL_Group12/FSL_List01", note: "장식품 BOX" });
       // 정렬이 '기본'이 아니면(스킬로 거른 채 남아 있음) X → 기본값으로 되돌리기
       steps.push({
