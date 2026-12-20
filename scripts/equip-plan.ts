@@ -110,7 +110,8 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     push({
       do: "unless", match: `sort=${esc(t.filterSkill)}`, note: `호석 거르기: ${t.filterSkill}`,
       steps: [
-        { do: "key", key: "X", expect: "Item_\\d+ \\{SELECT\\}", note: "조건 정렬" },
+        // X 가 상자 열린 직후엔 씹힐 때가 있음 (2026-12-20 13세트 시험 2번째에서 멈춤) → 메뉴가 뜰 때까지 다시 누름
+        { do: "until", key: "X", match: "Item_\\d+ \\{SELECT\\}", max: 3, settle: 0.8, note: "조건 정렬" },
         // 조건 정렬 항목은 상자마다 다름 (호석: 희귀도·슬롯 레벨·슬롯 수·즐겨찾기·장비 스킬·기본값) → 글자로 찾는다
         { do: "until", key: "Down", match: "GUI000027 [^\\n]*\\{SELECT\\}[^\\n]*= 장비 스킬", max: 8, note: "장비 스킬" },
         { do: "key", key: "Space", after: 0.6, note: "스킬 목록" },
