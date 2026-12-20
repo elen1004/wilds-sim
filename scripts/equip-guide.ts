@@ -115,6 +115,8 @@ export function listPos(list: string[], name: string): string | null {
 /** 게임 데이터에서 뽑은 화면 목록 정보 (public/data/wilds-data.json) */
 export type GameInfo = {
   deco: Map<string, { kind: "weapon" | "armor"; size: number }>;
+  /** 시뮬 스킬 번호 → 한글 이름 (예전 세팅 파일의 아티아 보너스 skill id 풀기) */
+  skillName?: Map<number, string>;
   skillOfDeco: Map<string, string>;
   /** 무기 장식주 거르기 스킬 목록 = 무기 장식주에 붙은 스킬, 가나다순 (2026-12-17 화면 1·2페이지와 일치) */
   weaponSkills: string[];
@@ -152,7 +154,7 @@ export function gameInfo(data: GameData): GameInfo {
     if (n) tal.add(n);
   }
   const sorted = (x: Set<string>) => [...x].sort();
-  return { deco, skillOfDeco, weaponSkills: sorted(weapon), armorSkills: sorted(armor), talismanSkills: sorted(tal) };
+  return { deco, skillOfDeco, weaponSkills: sorted(weapon), armorSkills: sorted(armor), talismanSkills: sorted(tal), skillName };
 }
 
 /** 실행 계획(scripts/equip-plan.ts)용 구조 정보: 지시서 글과 같은 계산 결과 */
@@ -217,6 +219,19 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
         return info.attack === a.attack && info.affinity === a.affinity && (!elemKo || (e === elemKo && (info.elementValue ?? 0) * 10 === Number(elemVal)));
       });
       if (same.length) cands = same;
+    }
+    // 아티아 보너스(시리즈·그룹 스킬)로도 가른다: 예전 세팅 파일은 sheet 에 artian 수치가 없고 build.weaponBonus(스킬 번호)만 있음
+    // (2026-12-20 거극주혼 건랜스: 같은 이름의 독속성·암기소의 힘 무기를 골랐던 문제)
+    const bonus = (build.build as { weaponBonus?: { set?: number; group?: number } } | undefined)?.weaponBonus;
+    const bonusNames = [a?.setSkill ?? (bonus?.set !== undefined ? game?.skillName?.get(bonus.set) : undefined), a?.groupSkill ?? (bonus?.group !== undefined ? game?.skillName?.get(bonus.group) : undefined)].filter((x): x is string => !!x);
+    if (bonusNames.length && cands.length > 1 && artian.length) {
+      const same = cands.filter((c) => {
+        const info = artian.find((x) => x.box === c.box) as (ArtianInfo & { skills?: { nameKo: string | null }[] | null }) | undefined;
+        const names = (info?.skills ?? []).map((x) => x.nameKo);
+        return bonusNames.every((n) => names.includes(n));
+      });
+      if (same.length) cands = same;
+      else warnings.push(`무기 ${name}: 보너스 스킬 ${bonusNames.join("·")} 이 붙은 것을 상자에서 못 찾음`);
     }
     lines.push("## 1. 무기", "");
     if (!cands.length) {

@@ -247,6 +247,8 @@ if (import.meta.main) {
   const save = args.includes("--save");
   if (save) args.splice(args.indexOf("--save"), 1);
   const slot = flag("--slot");
+  // --from N: 앞 N-1 세트는 이미 끝났다고 보고(상자만 그만큼 진행) N번째 세트부터 계획 (멈춘 곳에서 이어 하기)
+  const from = Number(flag("--from") ?? 1);
   const name = flag("--name");
   const [buildsPath, boxPath, talismansPath, ...wanted] = args;
   if (!buildsPath || !boxPath || !talismansPath) {
@@ -261,13 +263,14 @@ if (import.meta.main) {
   if (name && list.length > 1) throw new Error("--name 은 세트 하나일 때만 (여러 개면 세팅 이름 그대로)");
   const data = JSON.parse(readFileSync(new URL("../public/data/wilds-data.json", import.meta.url), "utf8"));
   const game = gameInfo(data);
-  const plans = list.map((build, i) => {
+  const plans = list.flatMap((build, i) => {
     // 앞 세트를 끼운 뒤의 상자(장식주 재고·배치)로 다음 세트를 계획한다
     const guide = makeGuide(build, box, artian, game);
     box = guide.next;
+    if (i + 1 < from) return [];
     const plan = makeRunPlan(build, guide.run, { slot: slot ? Number(slot) + i : undefined, name, save: save && i === list.length - 1 });
     for (const w of [...guide.warnings, ...plan.warnings]) console.error(`확인(${build.name}): ${w}`);
-    return plan;
+    return [plan];
   });
   const out = plans.length === 1 ? plans[0] : joinPlans(plans);
   console.log(JSON.stringify(out, null, 1));

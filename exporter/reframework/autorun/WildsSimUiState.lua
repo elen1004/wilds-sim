@@ -187,7 +187,8 @@ local function walk_compact(obj, depth, path, out, budget, focus, gui_label)
             local name = tostring(try_call(obj, "get_Name") or "?")
             local here = path == "" and name or (path .. "/" .. name)
             local txt = text_of(obj)
-            local interesting_state = not is_quiet_state(ps)
+            -- 장비 세부 정보의 슬롯 아이콘은 기본 상태여도 남긴다 (같은 스킬 호석을 슬롯 모양으로 구별, 2026-12-20)
+            local interesting_state = not is_quiet_state(ps) or (ps ~= "" and here:find("PNL_status_slot", 1, true) ~= nil)
             if txt or interesting_state then
                 local line = here
                 if interesting_state then line = line .. " {" .. ps .. "}" end
@@ -376,7 +377,7 @@ local function read_and_write()
 
     -- 커서 기록: 키 여러 개를 한 번에 누른 뒤 이 파일 하나로 각 단계를 확인할 수 있게
     local titles, names, extras = {}, {}, {}
-    local gui_label, pages, page_order, skills, skill_lv = "", {}, {}, {}, {}
+    local gui_label, pages, page_order, skills, skill_lv, slot_states = "", {}, {}, {}, {}, {}
     for _, line in ipairs(body) do
         local label = line:match("^%[(.-)%]$")
         if label then gui_label = label end
@@ -390,6 +391,9 @@ local function read_and_write()
         if item then skill_lv[item] = lv end
         local item2, sk = line:match("PNL_Group00/PNL_windowAll00/.-PNL_status_allSkillList00/.-/([%w_]+)/PNL_skillPanel_00/txt_Name = (.+)$")
         if item2 then skills[#skills + 1] = sk .. (skill_lv[item2] and (" " .. skill_lv[item2]) or "") end
+        -- 커서 장비(Group00)의 슬롯 아이콘 상태 (예: PNL_ref_decoIconS02/PNL_Slot_decoIcon00 {...})
+        local sref, sst = line:match("PNL_Group00/PNL_windowAll00/.-PNL_status_slot/.-(decoIcon[%w_]+/[%w_]+) {(.-)}")
+        if sref then slot_states[#slot_states + 1] = sref .. "=" .. sst end
         -- 목록 페이지 "지금/전체" (창마다)
         local where, sel = line:match("^%s*(.-)/PNL_ref_Page00/.-PNL_SELECTED/txt_select = (%d+)$")
         if where then
@@ -412,6 +416,7 @@ local function read_and_write()
         extras[#extras + 1] = string.format("page %s/%s (%s)", pages[key].sel or "?", pages[key].max or "?", key)
     end
     if #skills > 0 then names[#names + 1] = "skills: " .. table.concat(skills, ", ") end
+    if #slot_states > 0 then names[#names + 1] = "slots: " .. table.concat(slot_states, ", ") end
     local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ") .. " || " .. table.concat(names, " | ") .. " || " .. table.concat(extras, " | ")
     if focus_key ~= state.last_focus then
         state.last_focus = focus_key
