@@ -140,7 +140,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   // 4. 장식주
   if (run.decos.length) {
     steps.push({ do: "key", key: "Right", hold: 0.2, expect: EDIT, note: "장식주 편집 화면" });
-    if (run.removeAll) steps.push({ do: "stop", note: "장식품 모두 해제가 필요해요 (아직 자동화 안 함): R → 장식품 모두 해제 뒤 다시 실행" });
+    if (run.removeAll) steps.push({ do: "hand", note: "장식품 모두 해제 (아직 자동화 안 함): R → 장식품 모두 해제", expect: EDIT, timeout: 5 });
     // 재고에서 넣는 칸을 먼저 하고, 다른 장비에서 빼 와야 하는 칸은 끝에 모아서 멈춘다 (빼 오기는 아직 자동 아님)
     const later: string[] = [];
     for (const d of run.decos) {
@@ -173,7 +173,8 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
       steps.push({ do: "move", x: 300, y: 254 + 35 * (line - 1), expect: DECO_ITEM(d.want), timeout: 1.5, note: `목록 ${line}번째 줄 ${d.want}` });
       steps.push({ do: "key", key: "Space", expect: `SCG_List03/${d.editIndex === 0 ? "ITM_\\w+" : `item${d.editIndex}`} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
     }
-    if (later.length) steps.push({ do: "stop", note: `손으로 할 장식주: ${later.join(", ")}` });
+    // 빼 오기는 아직 자동이 아니라 손으로: 실행 스크립트가 소리를 내고 기다렸다가, 사용자가 끝내면 편집 화면인지 확인하고 이어서 (2026-12-20)
+    if (later.length) steps.push({ do: "hand", note: `손으로 할 장식주: ${later.join(", ")}`, expect: EDIT, timeout: 5 });
     steps.push({ do: "key", key: "Left", hold: 0.2, expect: SLOT_LIST, note: "편집 화면 나오기" });
   }
 

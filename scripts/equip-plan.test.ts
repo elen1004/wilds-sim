@@ -32,7 +32,7 @@ describe("실행 계획", () => {
   it("장식주 목록은 12줄 한 페이지, 빼 오기는 멈춤", () => {
     expect(plan.steps.find((s) => s.note === "목록 3페이지")?.target).toBe(3);
     expect(plan.steps.find((s) => s.note === "목록 1번째 줄 연찬주【1】")?.y).toBe(254);
-    expect(plan.steps.some((s) => s.do === "stop" && String(s.note).includes("빼 오기"))).toBe(true);
+    expect(plan.steps.some((s) => s.do === "hand" && String(s.note).includes("빼 오기"))).toBe(true);
   });
 
   it("마이 세트 등록·저장 단계가 들어감", () => {

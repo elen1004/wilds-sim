@@ -113,13 +113,39 @@ function Read-Now {
   return $script:lastNow
 }
 
+function Front-Process {
+  $h = [WsInput]::GetForegroundWindow(); $pid2 = [uint32]0
+  [void][WsInput]::GetWindowThreadProcessId($h, [ref]$pid2)
+  return (Get-Process -Id $pid2 -ErrorAction SilentlyContinue)
+}
+
 function Check-Safety {
   if ($Mock) { return }
   if ([WsInput]::GetAsyncKeyState($VK_PAUSE) -band 0x8000) { throw [StopRun]::new("Pause 키로 멈춤") }
-  $h = [WsInput]::GetForegroundWindow(); $pid2 = [uint32]0
-  [void][WsInput]::GetWindowThreadProcessId($h, [ref]$pid2)
-  $p = Get-Process -Id $pid2 -ErrorAction SilentlyContinue
+  $p = Front-Process
   if (-not $p -or $p.ProcessName -notmatch 'MonsterHunterWilds') { throw [StopRun]::new("게임 창이 앞에 없음 (지금: $($p.ProcessName))") }
+}
+
+# 손으로 할 단계: 소리 + 안내 → 사용자가 게임에서 하고, 이 창에서 Enter → 게임 창을 다시 클릭하면 1초 뒤 이어서
+function Wait-Hand([string]$note) {
+  Write-Log "손으로 할 일 (기다리는 중): $note"
+  Save-Log
+  if ($Mock) { return }
+  try { [console]::Beep(880, 250); [console]::Beep(660, 250) } catch { }
+  Write-Host ""
+  Write-Host "=== 손으로 할 일 ===" -ForegroundColor Yellow
+  Write-Host $note -ForegroundColor Yellow
+  Write-Host "게임에서 끝낸 뒤(장식주 편집 화면 그대로 두기) 이 검은 창을 클릭하고 Enter, 그다음 게임 창을 클릭하면 1초 뒤 이어서 해요. 그만두려면 이 창을 닫으세요." -ForegroundColor Yellow
+  try { $Host.UI.RawUI.FlushInputBuffer() } catch { }
+  [void](Read-Host "끝났으면 Enter")
+  Write-Host "게임 창을 클릭하세요..."
+  while ($true) {
+    $p = Front-Process
+    if ($p -and $p.ProcessName -match 'MonsterHunterWilds') { break }
+    Start-Sleep -Milliseconds 200
+  }
+  Start-Sleep -Milliseconds 1000
+  Write-Log "손으로 할 일 끝, 이어서"
 }
 
 # 정규식이 맞을 때까지 기다림 (맞으면 $Matches 를 돌려줌)
@@ -213,7 +239,7 @@ function Run-Steps($steps, [string]$prefix) {
     $t0 = $sw.Elapsed.TotalSeconds
     if ($DryRun) {
       # 시험: 키를 누르지 않고 단계 모양만 검사
-      $need = @{ key = @("key"); move = @("x", "y"); type = @("text"); sleep = @("sec"); wait = @("expect"); stop = @(); seek = @("match", "target"); scan = @("match", "cells", "expect"); find = @("match"); page = @("match", "target", "next", "prev"); until = @("key", "match"); unless = @("match", "steps") }
+      $need = @{ key = @("key"); move = @("x", "y"); type = @("text"); sleep = @("sec"); wait = @("expect"); stop = @(); hand = @(); seek = @("match", "target"); scan = @("match", "cells", "expect"); find = @("match"); page = @("match", "target", "next", "prev"); until = @("key", "match"); unless = @("match", "steps") }
       if (-not $need.ContainsKey($what)) { throw [StopRun]::new("$id 모르는 단계 종류: $what") }
       foreach ($f in $need[$what]) { if ($null -eq $s.PSObject.Properties[$f]) { throw [StopRun]::new("$id ($what) 에 $f 가 없음") } }
       foreach ($f in @("key")) { if ($s.PSObject.Properties[$f] -and -not $KEYS.ContainsKey($s.$f)) { throw [StopRun]::new("$id 모르는 키: $($s.$f)") } }
@@ -234,6 +260,7 @@ function Run-Steps($steps, [string]$prefix) {
       "sleep" { Start-Sleep -Milliseconds ([int]([double]$s.sec * 1000)) }
       "wait" { }
       "stop" { throw [StopRun]::new("계획에 적힌 멈춤: $note") }
+      "hand" { Wait-Hand $note }
       "seek" { Seek-Cell $s.match ([int]$s.target) ([int](Get-Prop $s "cols" 1)) ([int](Get-Prop $s "max" 60)) (Get-Prop $s "next" "Down") (Get-Prop $s "prev" "Up") }
       "scan" {
         # 칸 후보를 차례로 옮겨 가며 expect 가 맞는 칸을 찾는다 (같은 스킬 호석처럼 위치가 한두 칸 밀릴 수 있을 때)
