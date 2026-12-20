@@ -171,7 +171,9 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
         ],
       });
       steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080001 PNL_Group12\\)", missing: 1, target: page, next: "D", prev: "A", note: `목록 ${page}페이지` });
-      steps.push({ do: "move", x: 300, y: 254 + 35 * (line - 1), expect: DECO_ITEM(d.want), timeout: 1.5, note: `목록 ${line}번째 줄 ${d.want}` });
+      // 줄 위치는 마우스로: 아래 줄로 갈수록 어긋날 수 있어(2026-12-20 10번째 줄에서 한 줄 밀림) 예상 줄 → 위 → 아래 → 두 줄 위·아래 순으로 올려 본다
+      const rows = [0, -1, 1, -2, 2].map((k) => line - 1 + k).filter((r) => r >= 0 && r < 12);
+      steps.push({ do: "pick", x: 300, ys: rows.map((r) => Math.round(248 + 34.5 * r)), expect: DECO_ITEM(d.want), timeout: 0.7, note: `목록 ${line}번째 줄 ${d.want}` });
       steps.push({ do: "key", key: "Space", expect: `SCG_List03/${d.editIndex === 0 ? "ITM_\\w+" : `item${d.editIndex}`} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
     }
     // 빼 오기는 아직 자동이 아니라 손으로: 실행 스크립트가 소리를 내고 기다렸다가, 사용자가 끝내면 편집 화면인지 확인하고 이어서 (2026-12-20)

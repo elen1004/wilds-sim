@@ -239,7 +239,7 @@ function Run-Steps($steps, [string]$prefix) {
     $t0 = $sw.Elapsed.TotalSeconds
     if ($DryRun) {
       # 시험: 키를 누르지 않고 단계 모양만 검사
-      $need = @{ key = @("key"); move = @("x", "y"); type = @("text"); sleep = @("sec"); wait = @("expect"); stop = @(); hand = @(); seek = @("match", "target"); scan = @("match", "cells", "expect"); find = @("match"); page = @("match", "target", "next", "prev"); until = @("key", "match"); unless = @("match", "steps") }
+      $need = @{ key = @("key"); move = @("x", "y"); pick = @("x", "ys", "expect"); type = @("text"); sleep = @("sec"); wait = @("expect"); stop = @(); hand = @(); seek = @("match", "target"); scan = @("match", "cells", "expect"); find = @("match"); page = @("match", "target", "next", "prev"); until = @("key", "match"); unless = @("match", "steps") }
       if (-not $need.ContainsKey($what)) { throw [StopRun]::new("$id 모르는 단계 종류: $what") }
       foreach ($f in $need[$what]) { if ($null -eq $s.PSObject.Properties[$f]) { throw [StopRun]::new("$id ($what) 에 $f 가 없음") } }
       foreach ($f in @("key")) { if ($s.PSObject.Properties[$f] -and -not $KEYS.ContainsKey($s.$f)) { throw [StopRun]::new("$id 모르는 키: $($s.$f)") } }
@@ -256,6 +256,16 @@ function Run-Steps($steps, [string]$prefix) {
         if (-not $expect) { Start-Sleep -Milliseconds ([int]((Get-Prop $s "after" 0.3) * 1000)) }
       }
       "move" { MoveTo $s.x $s.y; if (-not $expect) { Start-Sleep -Milliseconds 300 } }
+      "pick" {
+        # 마우스를 ys 후보 y 에 차례로 올려 expect 가 맞는 곳을 찾는다 (목록 줄 위치가 조금 어긋날 때)
+        $found = $false
+        foreach ($y in $s.ys) {
+          MoveTo $s.x $y
+          if (Wait-Match $expect $timeout) { $found = $true; break }
+        }
+        if (-not $found) { throw [StopRun]::new("$id 후보 줄에서 못 찾음: '$expect' ($note)") }
+        $expect = ""
+      }
       "type" { TypeText $s.text; Start-Sleep -Milliseconds 200 }
       "sleep" { Start-Sleep -Milliseconds ([int]([double]$s.sec * 1000)) }
       "wait" { }
