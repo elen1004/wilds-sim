@@ -34,6 +34,12 @@ const DECO_ITEM = (want: string) => `PNL_Group12/FSL_List01/Item_\\d+ \\{SELECT\
 const MYSET = cell("PNL_maysetMenu/SCL_List00");
 
 /** 장착 Space. 이미 같은 장비를 끼고 있으면 누르지 않는다 (커서가 장착 중인 칸에서 Space = 벗기기, 2026-12-19 머리가 벗겨짐) */
+/** 상자 열기: 목록이 막 열린 직후엔 Space 가 씹힐 때가 있어(2026-12-20 4번째 세트 무기 상자) 한 번 더 누름.
+ * 두 번째 Space 는 1.8초 뒤에야 누르므로 상자가 늦게 열려 안의 칸을 누를 일은 거의 없다 */
+function openBox(note: string): Step {
+  return { do: "until", key: "Space", match: BOX, max: 2, settle: 1.0, note };
+}
+
 function equipSpace(name: string, label: string): Step[] {
   return [
     // 세부 정보의 장착 장비(Group02) 글자가 커서 장비보다 늦게 뜰 수 있어 잠깐 기다린 뒤 판단
@@ -80,7 +86,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "key", key: "Space", expect: TYPE_LIST, note: "무기종 목록" });
     steps.push({ do: "seek", match: TYPE_LIST, target: t, cols: 2, note: `무기종 ${run.weapon.kind}` });
     steps.push({ do: "wait", expect: `SCG_List06/\\S+ \\{SELECT\\}[^\\n]*= ${esc(run.weapon.kind)}`, timeout: 1, note: "무기종 이름 확인" });
-    steps.push({ do: "key", key: "Space", expect: BOX, note: "무기 상자" });
+    steps.push(openBox("무기 상자"));
     steps.push(...boxPick(run.weapon.index, run.weapon.name, esc(run.weapon.name), "무기"));
     steps.push(...equipSpace(run.weapon.name, "무기"));
     steps.push({ do: "key", key: "Escape", times: 2, gap: 0.35, expect: SLOT_LIST, note: "상자·무기종 닫기" });
@@ -89,7 +95,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   // 2. 방어구
   for (const a of run.armor) {
     steps.push(toSlot(EQUIP_ROW[a.part], a.part));
-    steps.push({ do: "key", key: "Space", expect: BOX, note: `${a.part} 상자` });
+    steps.push(openBox(`${a.part} 상자`));
     steps.push(...boxPick(a.index, a.name, esc(a.name), a.part));
     steps.push(...equipSpace(a.name, a.part));
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기 (두 번 누르면 벗겨짐)" });
@@ -102,7 +108,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     // 스킬이 같은 호석끼리 슬롯 수가 다르면 슬롯 수도 본다 (세부 정보 slots00 = 커서, slots02 = 장착, 2026-12-20)
     const slotRe = (g: string) => (t.bySlots && t.slotCount != null ? `(?=[^\\n]*slots${g}: ${t.slotCount}\\b)` : "");
     steps.push(toSlot(7, "호석"));
-    steps.push({ do: "key", key: "Space", expect: BOX, note: "호석 상자" });
+    steps.push(openBox("호석 상자"));
     // 상자는 지금 낀 호석 칸에서 열린다(호석은 무기와 달리 {SELECT} 로 보임) → 연 직후 장착 호석(Group02)이 있고 커서 스킬이 목표와 같으면 바꾸지 않고 닫는다. 장착 중인 칸에서 Space = 벗기기
     const talismanSteps: Step[] = [];
     steps.push({ do: "sleep", sec: 0.4, note: "호석 세부 정보 기다리기" });
