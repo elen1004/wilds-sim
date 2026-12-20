@@ -169,7 +169,7 @@ export function gameInfo(data: GameData): GameInfo {
 export type RunInfo = {
   weapon?: { kind: string; index: number; name: string };
   armor: { part: string; index: number; name: string }[];
-  talisman?: { equipped: boolean; skills: { nameKo: string | null; level: number }[]; filterSkill: string | null; filterIndex: number | null; at: number; sameSkills: number; slotCount?: number | null; bySlots?: boolean };
+  talisman?: { equipped: boolean; skills: { nameKo: string | null; level: number }[]; filterSkill: string | null; filterIndex: number | null; at: number; sameSkills: number; slotCount?: number | null; bySlots?: boolean; filterCount?: number | null };
   removeAll: boolean;
   decos: { editIndex: number; want: string; listIndex: number | null; donor: string | null }[];
 };
@@ -316,6 +316,7 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
         at: rare ? box.items.filter((i) => i.kind === "talisman" && i.skills?.some((s) => s.id === rare.id)).sort((a, b) => (b.rarity ?? 0) - (a.rarity ?? 0) || a.box - b.box).findIndex((i) => i.box === it.box) : -1,
         sameSkills: box.items.filter((i) => i.kind === "talisman" && key(i) === key(it)).length,
         slotCount: talismanSlotCount(it),
+        filterCount: rare?.n ?? null,
         // 스킬이 같은 호석끼리 슬롯 수가 다르면 화면의 슬롯 수(slots00/slots02)로 가른다
         bySlots: box.items.some((i) => i.kind === "talisman" && i.box !== it.box && key(i) === key(it) && talismanSlotCount(i) !== talismanSlotCount(it)),
       };

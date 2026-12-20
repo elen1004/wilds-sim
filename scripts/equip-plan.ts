@@ -138,7 +138,9 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     push({ do: "page", match: BOX_PAGE, missing: 1, target: 1, next: "E", prev: "Q", note: "거른 상자 1페이지" });
     const at = Math.max(0, t.at);
     // 예상 칸부터 앞뒤로 훑는다 (고정 호석 때문에 한두 칸 밀릴 수 있음)
-    const order = [at, at + 1, at - 1, at + 2, at - 2, at + 3].filter((x) => x >= 0 && x < 54);
+    // 예상이 크게 빗나갈 때도 있어(2026-12-20 셀레기용 랜스: ±3 밖) 거른 호석 전부를 가까운 칸부터 훑는다 (고정 호석 몫으로 2칸 여유)
+    const last = Math.min(54, Math.max(at + 4, (t.filterCount ?? 0) + 2));
+    const order = Array.from({ length: last }, (_, i) => i).sort((x, y) => Math.abs(x - at) - Math.abs(y - at) || y - x);
     push({ do: "scan", match: BOX, cells: order, cols: 6, expect: skillRe + slotRe("00"), note: `호석 찾기 (예상 ${Math.floor(at / 6) + 1}행 ${(at % 6) + 1}열)` });
     if (t.sameSkills > 1 && !t.bySlots) {
       warnings.push(`스킬이 같은 호석이 ${t.sameSkills}개 있어요. 슬롯 모양은 화면 글자로 구별이 안 되니 장착 뒤 장식주 단계에서 확인해요.`);
