@@ -99,12 +99,14 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   const t = run.talisman;
   if (t && t.filterSkill) {
     const skillRe = "detail [^\\n]*skills:" + t.skills.map((s) => `(?=[^\\n]*${esc(s.nameKo ?? "?")} Lv ${s.level})`).join("");
+    // 스킬이 같은 호석끼리 슬롯 수가 다르면 슬롯 수도 본다 (세부 정보 slots00 = 커서, slots02 = 장착, 2026-12-20)
+    const slotRe = (g: string) => (t.bySlots && t.slotCount != null ? `(?=[^\\n]*slots${g}: ${t.slotCount}\\b)` : "");
     steps.push(toSlot(7, "호석"));
     steps.push({ do: "key", key: "Space", expect: BOX, note: "호석 상자" });
     // 상자는 지금 낀 호석 칸에서 열린다(호석은 무기와 달리 {SELECT} 로 보임) → 연 직후 장착 호석(Group02)이 있고 커서 스킬이 목표와 같으면 바꾸지 않고 닫는다. 장착 중인 칸에서 Space = 벗기기
     const talismanSteps: Step[] = [];
     steps.push({ do: "sleep", sec: 0.4, note: "호석 세부 정보 기다리기" });
-    steps.push({ do: "unless", match: skillRe.replace("detail ", "detail PNL_Group02: "), note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
+    steps.push({ do: "unless", match: skillRe.replace("detail ", "detail PNL_Group02: ") + slotRe("02"), note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기" });
     const push = (...x: Step[]) => talismanSteps.push(...x);
     push({
@@ -131,8 +133,8 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     const at = Math.max(0, t.at);
     // 예상 칸부터 앞뒤로 훑는다 (고정 호석 때문에 한두 칸 밀릴 수 있음)
     const order = [at, at + 1, at - 1, at + 2, at - 2, at + 3].filter((x) => x >= 0 && x < 54);
-    push({ do: "scan", match: BOX, cells: order, cols: 6, expect: skillRe, note: `호석 찾기 (예상 ${Math.floor(at / 6) + 1}행 ${(at % 6) + 1}열)` });
-    if (t.sameSkills > 1) {
+    push({ do: "scan", match: BOX, cells: order, cols: 6, expect: skillRe + slotRe("00"), note: `호석 찾기 (예상 ${Math.floor(at / 6) + 1}행 ${(at % 6) + 1}열)` });
+    if (t.sameSkills > 1 && !t.bySlots) {
       warnings.push(`스킬이 같은 호석이 ${t.sameSkills}개 있어요. 슬롯 모양은 화면 글자로 구별이 안 되니 장착 뒤 장식주 단계에서 확인해요.`);
     }
     push({ do: "key", key: "Space", after: 0.5, note: "호석 장착" });

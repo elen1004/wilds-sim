@@ -22,6 +22,7 @@ type Item = {
   transcended?: boolean | null;
   sortId?: number | null;
   rarity?: number;
+  slotsRaw?: number | null;
   skills?: { id: number; level: number; nameKo: string | null }[] | null;
   decorations: number[];
   equipped?: number;
@@ -43,6 +44,13 @@ const EQUIP_SLOT_KO = ["무기", "머리", "몸통", "팔", "허리", "다리", 
 export function slotDeco(line: string): string | null {
   const name = line.replace(/^(무기|방어구)?[①②③④]\s*/, "").trim();
   return name === "" || name.startsWith("(") ? null : name;
+}
+
+/** 호석 슬롯 수: slotsRaw 의 천·백·십 자리 = 슬롯 크기 (예: 1100 = ①①, 2000 = ②), 모르면 null */
+export function talismanSlotCount(it: { slotsRaw?: number | null }): number | null {
+  const v = it.slotsRaw;
+  if (typeof v !== "number") return null;
+  return [Math.floor(v / 1000) % 10, Math.floor(v / 100) % 10, Math.floor(v / 10) % 10].filter((x) => x > 0).length;
 }
 
 /** 상자 안 순번 → "2페이지 3행 4열" */
@@ -161,7 +169,7 @@ export function gameInfo(data: GameData): GameInfo {
 export type RunInfo = {
   weapon?: { kind: string; index: number; name: string };
   armor: { part: string; index: number; name: string }[];
-  talisman?: { equipped: boolean; skills: { nameKo: string | null; level: number }[]; filterSkill: string | null; filterIndex: number | null; at: number; sameSkills: number };
+  talisman?: { equipped: boolean; skills: { nameKo: string | null; level: number }[]; filterSkill: string | null; filterIndex: number | null; at: number; sameSkills: number; slotCount?: number | null; bySlots?: boolean };
   removeAll: boolean;
   decos: { editIndex: number; want: string; listIndex: number | null; donor: string | null }[];
 };
@@ -307,6 +315,9 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
         filterIndex: rare?.nameKo && game ? game.talismanSkills.indexOf(rare.nameKo) : null,
         at: rare ? box.items.filter((i) => i.kind === "talisman" && i.skills?.some((s) => s.id === rare.id)).sort((a, b) => (b.rarity ?? 0) - (a.rarity ?? 0) || a.box - b.box).findIndex((i) => i.box === it.box) : -1,
         sameSkills: box.items.filter((i) => i.kind === "talisman" && key(i) === key(it)).length,
+        slotCount: talismanSlotCount(it),
+        // 스킬이 같은 호석끼리 슬롯 수가 다르면 화면의 슬롯 수(slots00/slots02)로 가른다
+        bySlots: box.items.some((i) => i.kind === "talisman" && i.box !== it.box && key(i) === key(it) && talismanSlotCount(i) !== talismanSlotCount(it)),
       };
       chosen.push({ label: "호석", item: it, want: t.slots.map(slotDeco), sizes: t.slots.map(slotSize) });
     }

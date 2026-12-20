@@ -391,9 +391,13 @@ local function read_and_write()
         if item then skill_lv[item] = lv end
         local item2, sk = line:match("PNL_Group00/PNL_windowAll00/.-PNL_status_allSkillList00/.-/([%w_]+)/PNL_skillPanel_00/txt_Name = (.+)$")
         if item2 then skills[#skills + 1] = sk .. (skill_lv[item2] and (" " .. skill_lv[item2]) or "") end
-        -- 커서 장비(Group00)의 슬롯 아이콘 상태 (예: PNL_ref_decoIconS02/PNL_Slot_decoIcon00 {...})
-        local sref, sst = line:match("PNL_Group00/PNL_windowAll00/.-PNL_status_slot/.-(decoIcon[%w_]+/[%w_]+) {(.-)}")
-        if sref then slot_states[#slot_states + 1] = sref .. "=" .. sst end
+        -- 세부 정보의 슬롯 수: PNL_ref_decoIconS0N/PNL_Slot_decoIcon00 이 DISABLE 이 아니면 슬롯 있음 (Group00 = 커서 장비, Group02 = 장착 장비)
+        -- 같은 스킬 호석을 슬롯 수로 구별한다 (2026-12-20 확인: ②=S00 만, ①①=S00·S01)
+        local sg, sn, sst = line:match("(PNL_Group0[02])/PNL_windowAll00/.-PNL_status_slot/PNL_Decoration/PNL_ref_decoIconS(%d+)/PNL_Slot_decoIcon00 {(.-)}")
+        if sg then
+            slot_states[sg] = slot_states[sg] or 0
+            if sst:upper() ~= "DISABLE" then slot_states[sg] = slot_states[sg] + 1 end
+        end
         -- 목록 페이지 "지금/전체" (창마다)
         local where, sel = line:match("^%s*(.-)/PNL_ref_Page00/.-PNL_SELECTED/txt_select = (%d+)$")
         if where then
@@ -416,7 +420,8 @@ local function read_and_write()
         extras[#extras + 1] = string.format("page %s/%s (%s)", pages[key].sel or "?", pages[key].max or "?", key)
     end
     if #skills > 0 then names[#names + 1] = "skills: " .. table.concat(skills, ", ") end
-    if #slot_states > 0 then names[#names + 1] = "slots: " .. table.concat(slot_states, ", ") end
+    if slot_states.PNL_Group00 then names[#names + 1] = "slots00: " .. slot_states.PNL_Group00 end
+    if slot_states.PNL_Group02 then names[#names + 1] = "slots02: " .. slot_states.PNL_Group02 end
     local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ") .. " || " .. table.concat(names, " | ") .. " || " .. table.concat(extras, " | ")
     if focus_key ~= state.last_focus then
         state.last_focus = focus_key
