@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { makeRunPlan, WEAPON_TYPE_SCREEN } from "./equip-plan.ts";
+import { joinPlans, makeRunPlan, WEAPON_TYPE_SCREEN } from "./equip-plan.ts";
+import { nextBox } from "./equip-guide.ts";
 import type { RunInfo } from "./equip-guide.ts";
 
 const build = { name: "테스트 세트" } as Parameters<typeof makeRunPlan>[0];
@@ -44,5 +45,38 @@ describe("실행 계획", () => {
   it("정규식이 모두 올바름", () => {
     const all = JSON.stringify(plan.steps);
     for (const m of all.matchAll(/"(?:match|expect)":"((?:[^"\\]|\\.)*)"/g)) expect(() => new RegExp(JSON.parse(`"${m[1]}"`).replace(/\(\?!/g, "(?!"))).not.toThrow();
+  });
+});
+
+describe("여러 세트 이어서", () => {
+  it("다음 세트용 상자: 장착 표시·장식주·재고가 끼운 뒤로 바뀜", () => {
+    const box = {
+      format: "wilds-sim-box" as const,
+      dumpedAt: "x",
+      items: [
+        { box: 1, kind: "armor" as const, part: "head", decorations: [10, -1], equipped: 1 },
+        { box: 2, kind: "armor" as const, part: "head", decorations: [-1, -1] },
+      ],
+      decorations: [
+        { id: 10, nameKo: "가주", free: 0, inUse: 1, sortId: 1 },
+        { id: 20, nameKo: "나주", free: 3, inUse: 0, sortId: 2 },
+      ],
+    };
+    const next = nextBox(box, [box.items[1]], new Map([[2, [20, 20]]]), new Map([[10, 0], [20, 1]]));
+    expect(next.items[0].equipped).toBeUndefined();
+    expect(next.items[1].equipped).toBe(1);
+    expect(next.items[1].decorations).toEqual([20, 20]);
+    expect(next.decorations[1]).toMatchObject({ free: 1, inUse: 2 });
+    expect(box.items[1].decorations).toEqual([-1, -1]); // 원본은 그대로
+  });
+
+  it("계획 잇기: 세트마다 시작 단계가 들어가고 저장은 맨 끝 한 번", () => {
+    const a = makeRunPlan({ name: "A" } as typeof build, run, { slot: 50 });
+    const b = makeRunPlan({ name: "B" } as typeof build, run, { slot: 51, save: true });
+    const j = joinPlans([a, b]);
+    expect(j.name).toBe("A + B");
+    expect(j.steps.filter((s) => s.note === "장비 칸 목록까지 돌아가기")).toHaveLength(2);
+    expect(j.steps.filter((s) => s.note === "저장 확인창")).toHaveLength(1);
+    expect(j.steps.length).toBe(a.steps.length + b.steps.length + 2);
   });
 });

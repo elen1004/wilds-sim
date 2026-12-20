@@ -164,7 +164,8 @@ export type RunInfo = {
   decos: { editIndex: number; want: string; listIndex: number | null; donor: string | null }[];
 };
 
-type Plan = { lines: string[]; warnings: string[]; run: RunInfo };
+/** next = 이 세트를 다 끼운 뒤의 상자 (장착 표시·장식주·재고를 고친 사본). 여러 세트를 이어서 계획할 때 다음 세트의 입력으로 쓴다 */
+type Plan = { lines: string[]; warnings: string[]; run: RunInfo; next: BoxFile };
 
 export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo[] = [], game?: GameInfo): Plan {
   const sheet = build.sheet;
@@ -308,6 +309,13 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
   const planDecos = (removeAll: boolean) => {
     const free = new Map<number, number>();
     for (const d of box.decorations) free.set(d.id, d.free);
+    // 끼운 뒤 장비마다 장식주 (다음 세트 계획용)
+    const final = new Map<number, number[]>();
+    for (const c of chosen) final.set(c.item.box, removeAll ? c.item.decorations.map(() => -1) : [...c.item.decorations]);
+    const finalOf = (it: Item) => {
+      if (!final.has(it.box)) final.set(it.box, [...it.decorations]);
+      return final.get(it.box)!;
+    };
     // 모두 해제: 고른 장비(지금 장착한 것)에 낀 장식주가 전부 남는 재고로 돌아간다
     if (removeAll) for (const c of chosen) for (const id of c.item.decorations) if (id >= 0) free.set(id, (free.get(id) ?? 0) + 1);
     const chosenBoxes = new Set(chosen.map((c) => c.item.box));
@@ -375,6 +383,9 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
               ? `목록(정렬 기본) **${Math.floor(i / 12) + 1}페이지 ${(i % 12) + 1}번째** 줄${i >= 12 && skill ? ` (또는 X → 장비 스킬 → ${skill}${listPos(game.armorSkills, skill) ? ` (${listPos(game.armorSkills, skill)})` : ""} → 맨 위 줄)` : ""}`
               : `"숫자만 있는" ${want} 줄`;
         }
+        const fin = finalOf(c.item);
+        while (fin.length <= s) fin.push(-1);
+        fin[s] = d.id;
         if (f > 0) {
           free.set(d.id, f - 1);
           steps.push(`${head}**${want}**: ${where}`);
@@ -390,6 +401,9 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
           } else {
             const from = donor.kind === "armor" ? `${PART_KO[donor.part!] ?? ""} ${donor.nameKo}` : donor.kind === "talisman" ? "호석" : `${donor.nameKo}`;
             actions.push({ editIndex: row - 1, want, listIndex: null, donor: from });
+            const dfin = finalOf(donor);
+            const di = dfin.indexOf(d.id);
+            if (di >= 0) dfin[di] = -1;
             const filter = filterText ? `${filterText} → ` : `X → 장비 스킬 → ${game?.skillOfDeco.get(decoKey(want)) ?? "스킬"} 로 거른 뒤 `;
             steps.push(`${head}**${want}**: ${filter}"장착 중인 장비: ${from}" 줄에서 빼 오기 (줄에 올리면 화면 아래에 장비 이름이 나와요)${donor.equipped !== undefined ? " — 지금 장착 중인 장비라 주의" : ""}`);
           }
@@ -406,7 +420,7 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
       changed += steps.length;
       out.push(`- **${c.label}**`, ...steps.map((x) => `  - ${x}`));
     }
-    return { out, changed, warns, fills, actions };
+    return { out, changed, warns, fills, actions, final, free };
   };
   const keep = planDecos(false);
   const fresh = planDecos(true);
@@ -436,7 +450,28 @@ export function makeGuide(build: ExportedBuild, box: BoxFile, artian: ArtianInfo
   const allSame = plan.changed === 0;
   if (allSame) lines.push("", "장식주는 모두 이미 맞게 끼워져 있어요.");
   if (warnings.length) lines.push("", "## 확인할 것", "", ...warnings.map((w) => `- ${w}`));
-  return { lines, warnings, run };
+  return { lines, warnings, run, next: nextBox(box, chosen.map((c) => c.item), plan.final, plan.free) };
+}
+
+/** 세트를 끼운 뒤의 상자: 고른 장비에 장착 표시(무기 0, 머리~다리 1~5, 호석 6), 장식주 배치와 남는 재고를 바꾼 사본 */
+export function nextBox(box: BoxFile, chosen: Item[], final: Map<number, number[]>, free: Map<number, number>): BoxFile {
+  const slotOf = (it: Item) => (it.kind === "weapon" ? 0 : it.kind === "talisman" ? 6 : ({ head: 1, chest: 2, arms: 3, waist: 4, legs: 5 } as Record<string, number>)[it.part ?? ""]);
+  const slots = new Map<number, number>();
+  for (const it of chosen) {
+    const sl = slotOf(it);
+    if (sl !== undefined) slots.set(sl, it.box);
+  }
+  const items = box.items.map((it) => {
+    const out: Item = { ...it, decorations: final.get(it.box) ?? [...it.decorations] };
+    if (out.equipped !== undefined && slots.has(out.equipped) && slots.get(out.equipped) !== it.box) delete out.equipped;
+    for (const [sl, b] of slots) if (b === it.box) out.equipped = sl;
+    return out;
+  });
+  const decorations = box.decorations.map((d) => {
+    const f = free.get(d.id) ?? d.free;
+    return { ...d, free: f, inUse: d.inUse + d.free - f };
+  });
+  return { ...box, items, decorations };
 }
 
 if (import.meta.main) {

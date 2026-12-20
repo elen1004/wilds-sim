@@ -219,6 +219,18 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   return { name: build.name, frame: { w: 1456, h: 819 }, steps, warnings };
 }
 
+type RunPlan = ReturnType<typeof makeRunPlan>;
+
+/** 여러 세트 계획을 하나로: 세트마다 시작 단계(Esc 로 장비 칸 목록까지)가 있어서 그대로 이어 붙이면 된다 */
+export function joinPlans(plans: RunPlan[]): RunPlan {
+  const steps: Step[] = [];
+  plans.forEach((p, i) => {
+    steps.push({ do: "sleep", sec: 0.3, note: `── ${i + 1}/${plans.length} ${p.name} ──` });
+    steps.push(...p.steps);
+  });
+  return { name: plans.map((p) => p.name).join(" + "), frame: plans[0].frame, steps, warnings: plans.flatMap((p) => p.warnings.map((w) => `${p.name}: ${w}`)) };
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const flag = (k: string) => {
@@ -232,19 +244,27 @@ if (import.meta.main) {
   if (save) args.splice(args.indexOf("--save"), 1);
   const slot = flag("--slot");
   const name = flag("--name");
-  const [buildsPath, boxPath, talismansPath, wanted] = args;
+  const [buildsPath, boxPath, talismansPath, ...wanted] = args;
   if (!buildsPath || !boxPath || !talismansPath) {
-    console.error('node scripts/equip-plan.ts <wilds-sim-builds.json> <box.json> <talismans.json> ["세팅 이름"] [--slot N] [--name 이름] [--save]');
+    console.error('node scripts/equip-plan.ts <wilds-sim-builds.json> <box.json> <talismans.json> ["세팅 이름" ...] [--slot N] [--name 이름] [--save]');
+    console.error("  세팅 이름을 여러 개 주면 차례로 끼우고, --slot N 부터 한 칸씩 마이 세트에 등록, --save 는 맨 끝에 한 번만");
     process.exit(1);
   }
   const builds = JSON.parse(readFileSync(buildsPath, "utf8")) as BuildsFileV1;
-  const box = JSON.parse(readFileSync(boxPath, "utf8"));
+  let box = JSON.parse(readFileSync(boxPath, "utf8"));
   const artian = (JSON.parse(readFileSync(talismansPath, "utf8")) as { artian?: [] }).artian ?? [];
-  const build = wanted ? builds.builds.find((b) => b.name === wanted) : builds.builds.find((b) => b.current) ?? builds.builds[0];
-  if (!build) throw new Error(`세팅 "${wanted}" 없음`);
+  const list = wanted.length ? wanted.map((w) => builds.builds.find((b) => b.name === w) ?? (() => { throw new Error(`세팅 "${w}" 없음`); })()) : [builds.builds.find((b) => b.current) ?? builds.builds[0]];
+  if (name && list.length > 1) throw new Error("--name 은 세트 하나일 때만 (여러 개면 세팅 이름 그대로)");
   const data = JSON.parse(readFileSync(new URL("../public/data/wilds-data.json", import.meta.url), "utf8"));
-  const guide = makeGuide(build, box, artian, gameInfo(data));
-  const plan = makeRunPlan(build, guide.run, { slot: slot ? Number(slot) : undefined, name, save });
-  for (const w of [...guide.warnings, ...plan.warnings]) console.error(`확인: ${w}`);
-  console.log(JSON.stringify(plan, null, 1));
+  const game = gameInfo(data);
+  const plans = list.map((build, i) => {
+    // 앞 세트를 끼운 뒤의 상자(장식주 재고·배치)로 다음 세트를 계획한다
+    const guide = makeGuide(build, box, artian, game);
+    box = guide.next;
+    const plan = makeRunPlan(build, guide.run, { slot: slot ? Number(slot) + i : undefined, name, save: save && i === list.length - 1 });
+    for (const w of [...guide.warnings, ...plan.warnings]) console.error(`확인(${build.name}): ${w}`);
+    return plan;
+  });
+  const out = plans.length === 1 ? plans[0] : joinPlans(plans);
+  console.log(JSON.stringify(out, null, 1));
 }
