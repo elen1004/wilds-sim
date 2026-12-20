@@ -12,7 +12,7 @@
 --   ui_probe.txt : 보이는 메뉴 목록이 바뀔 때마다 전체 트리(이름·종류·위치)와 메뉴 부품의 필드 값을 자세히 쓴다.
 --                  커서·페이지 번호가 어느 필드에 있는지 찾는 탐색용. 찾고 나면 ui_state.txt 에 그 값만 넣는다.
 --
--- 사용법: autorun 폴더에 넣으면 자동으로 돈다. Insert → Script Generated UI → "WildsSim UI State" 에서 끄고 켤 수 있다.
+-- 사용법: autorun 폴더에 넣으면 자동으로 돈다. 메뉴(캠프·장비·시작 메뉴·확인창)가 열려 있을 때만 읽는다. REFramework 메뉴 → Script Generated UI → "WildsSim UI State" 에서 끄고 켤 수 있다.
 
 local SCRIPT_NAME = "WildsSim UI State"
 local STATE_PATH = "WildsSim/ui_state.txt"
@@ -27,7 +27,8 @@ local MAX_DEPTH = 40
 
 local state = {
     enabled = true,
-    probe_enabled = true,
+    probe_enabled = false, -- 새 화면을 조사할 때만 켠다 (메뉴가 바뀔 때마다 큰 파일을 써서 게임이 끊길 수 있음)
+    menu_active = false,
     hide_hud = false, -- 첫 결과를 보고 항상 떠 있는 HUD 이름을 정한 뒤 켠다
     frame = 0,
     seq = 0,
@@ -41,6 +42,16 @@ local state = {
     message = "Not written yet.",
     pending_probe = false,
 }
+
+-- 이 GUI 중 하나라도 보일 때만 읽는다 (사냥 중 HUD 만 있을 땐 아무것도 안 함 → 랙 방지, 2026-12-19)
+-- GUI08 장비, GUI09 캠프 메뉴, GUI03 시작 메뉴, GUI0000xx 확인창·정렬·이름 입력 등 공용 창
+local MENU_PATTERNS = { "^GUI08", "^GUI09", "^GUI03", "^GUI00000[237]$", "^GUI000027$" }
+local function is_menu(name)
+    for _, pat in ipairs(MENU_PATTERNS) do
+        if name:find(pat) then return true end
+    end
+    return false
+end
 
 -- 항상 떠 있는 HUD 로 보이는 GUI 오브젝트 이름 (hide_hud 켤 때만 뺀다). 첫 결과를 보고 채운다.
 local HUD_NAMES = {}
@@ -176,7 +187,8 @@ local function walk_compact(obj, depth, path, out, budget, focus, gui_label)
             local name = tostring(try_call(obj, "get_Name") or "?")
             local here = path == "" and name or (path .. "/" .. name)
             local txt = text_of(obj)
-            local interesting_state = not is_quiet_state(ps)
+            -- 장비 세부 정보의 슬롯 아이콘은 기본 상태여도 남긴다 (같은 스킬 호석을 슬롯 모양으로 구별, 2026-12-20)
+            local interesting_state = not is_quiet_state(ps) or (ps ~= "" and here:find("PNL_status_slot", 1, true) ~= nil)
             if txt or interesting_state then
                 local line = here
                 if interesting_state then line = line .. " {" .. ps .. "}" end
@@ -326,6 +338,22 @@ end
 
 local function read_and_write()
     local list = visible_guis()
+    local active = false
+    for _, item in ipairs(list) do
+        if is_menu(item.name) then active = true; break end
+    end
+    if not active then
+        if state.menu_active then
+            -- 메뉴가 닫힘: 실행 스크립트가 알 수 있게 빈 화면을 한 번 쓰고 쉰다
+            state.menu_active = false
+            state.last_focus = ""
+            state.now_seq = state.now_seq + 1
+            write_text(NOW_PATH, "seq " .. state.now_seq .. "\ntitles \nend\n")
+            state.message = "No menu open (idle)."
+        end
+        return
+    end
+    state.menu_active = true
     local names = {}
     for _, item in ipairs(list) do names[#names + 1] = item.name end
     local gui_key = table.concat(names, ",")
@@ -349,7 +377,7 @@ local function read_and_write()
 
     -- 커서 기록: 키 여러 개를 한 번에 누른 뒤 이 파일 하나로 각 단계를 확인할 수 있게
     local titles, names, extras = {}, {}, {}
-    local gui_label, pages, page_order, skills, skill_lv = "", {}, {}, {}, {}
+    local gui_label, pages, page_order, skills, skill_lv, slot_states = "", {}, {}, {}, {}, {}
     for _, line in ipairs(body) do
         local label = line:match("^%[(.-)%]$")
         if label then gui_label = label end
@@ -363,6 +391,13 @@ local function read_and_write()
         if item then skill_lv[item] = lv end
         local item2, sk = line:match("PNL_Group00/PNL_windowAll00/.-PNL_status_allSkillList00/.-/([%w_]+)/PNL_skillPanel_00/txt_Name = (.+)$")
         if item2 then skills[#skills + 1] = sk .. (skill_lv[item2] and (" " .. skill_lv[item2]) or "") end
+        -- 세부 정보의 슬롯 수: PNL_ref_decoIconS0N/PNL_Slot_decoIcon00 이 DISABLE 이 아니면 슬롯 있음 (Group00 = 커서 장비, Group02 = 장착 장비)
+        -- 같은 스킬 호석을 슬롯 수로 구별한다 (2026-12-20 확인: ②=S00 만, ①①=S00·S01)
+        local sg, sn, sst = line:match("(PNL_Group0[02])/PNL_windowAll00/.-PNL_status_slot/PNL_Decoration/PNL_ref_decoIconS(%d+)/PNL_Slot_decoIcon00 {(.-)}")
+        if sg then
+            slot_states[sg] = slot_states[sg] or 0
+            if sst:upper() ~= "DISABLE" then slot_states[sg] = slot_states[sg] + 1 end
+        end
         -- 목록 페이지 "지금/전체" (창마다)
         local where, sel = line:match("^%s*(.-)/PNL_ref_Page00/.-PNL_SELECTED/txt_select = (%d+)$")
         if where then
@@ -385,6 +420,8 @@ local function read_and_write()
         extras[#extras + 1] = string.format("page %s/%s (%s)", pages[key].sel or "?", pages[key].max or "?", key)
     end
     if #skills > 0 then names[#names + 1] = "skills: " .. table.concat(skills, ", ") end
+    if slot_states.PNL_Group00 then names[#names + 1] = "slots00: " .. slot_states.PNL_Group00 end
+    if slot_states.PNL_Group02 then names[#names + 1] = "slots02: " .. slot_states.PNL_Group02 end
     local focus_key = table.concat(titles, " > ") .. " || " .. table.concat(focus, " || ") .. " || " .. table.concat(names, " | ") .. " || " .. table.concat(extras, " | ")
     if focus_key ~= state.last_focus then
         state.last_focus = focus_key

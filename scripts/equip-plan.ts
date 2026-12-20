@@ -34,6 +34,12 @@ const DECO_ITEM = (want: string) => `PNL_Group12/FSL_List01/Item_\\d+ \\{SELECT\
 const MYSET = cell("PNL_maysetMenu/SCL_List00");
 
 /** 장착 Space. 이미 같은 장비를 끼고 있으면 누르지 않는다 (커서가 장착 중인 칸에서 Space = 벗기기, 2026-12-19 머리가 벗겨짐) */
+/** 상자 열기: 목록이 막 열린 직후엔 Space 가 씹힐 때가 있어(2026-12-20 4번째 세트 무기 상자) 한 번 더 누름.
+ * 두 번째 Space 는 1.8초 뒤에야 누르므로 상자가 늦게 열려 안의 칸을 누를 일은 거의 없다 */
+function openBox(note: string): Step {
+  return { do: "until", key: "Space", match: BOX, max: 2, settle: 1.0, note };
+}
+
 function equipSpace(name: string, label: string): Step[] {
   return [
     // 세부 정보의 장착 장비(Group02) 글자가 커서 장비보다 늦게 뜰 수 있어 잠깐 기다린 뒤 판단
@@ -80,7 +86,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     steps.push({ do: "key", key: "Space", expect: TYPE_LIST, note: "무기종 목록" });
     steps.push({ do: "seek", match: TYPE_LIST, target: t, cols: 2, note: `무기종 ${run.weapon.kind}` });
     steps.push({ do: "wait", expect: `SCG_List06/\\S+ \\{SELECT\\}[^\\n]*= ${esc(run.weapon.kind)}`, timeout: 1, note: "무기종 이름 확인" });
-    steps.push({ do: "key", key: "Space", expect: BOX, note: "무기 상자" });
+    steps.push(openBox("무기 상자"));
     steps.push(...boxPick(run.weapon.index, run.weapon.name, esc(run.weapon.name), "무기"));
     steps.push(...equipSpace(run.weapon.name, "무기"));
     steps.push({ do: "key", key: "Escape", times: 2, gap: 0.35, expect: SLOT_LIST, note: "상자·무기종 닫기" });
@@ -89,7 +95,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   // 2. 방어구
   for (const a of run.armor) {
     steps.push(toSlot(EQUIP_ROW[a.part], a.part));
-    steps.push({ do: "key", key: "Space", expect: BOX, note: `${a.part} 상자` });
+    steps.push(openBox(`${a.part} 상자`));
     steps.push(...boxPick(a.index, a.name, esc(a.name), a.part));
     steps.push(...equipSpace(a.name, a.part));
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기 (두 번 누르면 벗겨짐)" });
@@ -99,18 +105,21 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   const t = run.talisman;
   if (t && t.filterSkill) {
     const skillRe = "detail [^\\n]*skills:" + t.skills.map((s) => `(?=[^\\n]*${esc(s.nameKo ?? "?")} Lv ${s.level})`).join("");
+    // 스킬이 같은 호석끼리 슬롯 수가 다르면 슬롯 수도 본다 (세부 정보 slots00 = 커서, slots02 = 장착, 2026-12-20)
+    const slotRe = (g: string) => (t.bySlots && t.slotCount != null ? `(?=[^\\n]*slots${g}: ${t.slotCount}\\b)` : "");
     steps.push(toSlot(7, "호석"));
-    steps.push({ do: "key", key: "Space", expect: BOX, note: "호석 상자" });
+    steps.push(openBox("호석 상자"));
     // 상자는 지금 낀 호석 칸에서 열린다(호석은 무기와 달리 {SELECT} 로 보임) → 연 직후 장착 호석(Group02)이 있고 커서 스킬이 목표와 같으면 바꾸지 않고 닫는다. 장착 중인 칸에서 Space = 벗기기
     const talismanSteps: Step[] = [];
     steps.push({ do: "sleep", sec: 0.4, note: "호석 세부 정보 기다리기" });
-    steps.push({ do: "unless", match: skillRe.replace("detail ", "detail PNL_Group02: "), note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
+    steps.push({ do: "unless", match: skillRe.replace("detail ", "detail PNL_Group02: ") + slotRe("02"), note: "호석: 이미 목표 호석이면 건너뜀", steps: talismanSteps });
     steps.push({ do: "key", key: "Escape", expect: SLOT_LIST, note: "상자 닫기" });
     const push = (...x: Step[]) => talismanSteps.push(...x);
     push({
       do: "unless", match: `sort=${esc(t.filterSkill)}`, note: `호석 거르기: ${t.filterSkill}`,
       steps: [
-        { do: "key", key: "X", expect: "Item_\\d+ \\{SELECT\\}", note: "조건 정렬" },
+        // X 가 상자 열린 직후엔 씹힐 때가 있음 (2026-12-20 13세트 시험 2번째에서 멈춤) → 메뉴가 뜰 때까지 다시 누름
+        { do: "until", key: "X", match: "Item_\\d+ \\{SELECT\\}", max: 3, settle: 0.8, note: "조건 정렬" },
         // 조건 정렬 항목은 상자마다 다름 (호석: 희귀도·슬롯 레벨·슬롯 수·즐겨찾기·장비 스킬·기본값) → 글자로 찾는다
         { do: "until", key: "Down", match: "GUI000027 [^\\n]*\\{SELECT\\}[^\\n]*= 장비 스킬", max: 8, note: "장비 스킬" },
         { do: "key", key: "Space", after: 0.6, note: "스킬 목록" },
@@ -129,9 +138,11 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
     push({ do: "page", match: BOX_PAGE, missing: 1, target: 1, next: "E", prev: "Q", note: "거른 상자 1페이지" });
     const at = Math.max(0, t.at);
     // 예상 칸부터 앞뒤로 훑는다 (고정 호석 때문에 한두 칸 밀릴 수 있음)
-    const order = [at, at + 1, at - 1, at + 2, at - 2, at + 3].filter((x) => x >= 0 && x < 54);
-    push({ do: "scan", match: BOX, cells: order, cols: 6, expect: skillRe, note: `호석 찾기 (예상 ${Math.floor(at / 6) + 1}행 ${(at % 6) + 1}열)` });
-    if (t.sameSkills > 1) {
+    // 예상이 크게 빗나갈 때도 있어(2026-12-20 셀레기용 랜스: ±3 밖) 거른 호석 전부를 가까운 칸부터 훑는다 (고정 호석 몫으로 2칸 여유)
+    const last = Math.min(54, Math.max(at + 4, (t.filterCount ?? 0) + 2));
+    const order = Array.from({ length: last }, (_, i) => i).sort((x, y) => Math.abs(x - at) - Math.abs(y - at) || y - x);
+    push({ do: "scan", match: BOX, cells: order, cols: 6, expect: skillRe + slotRe("00"), note: `호석 찾기 (예상 ${Math.floor(at / 6) + 1}행 ${(at % 6) + 1}열)` });
+    if (t.sameSkills > 1 && !t.bySlots) {
       warnings.push(`스킬이 같은 호석이 ${t.sameSkills}개 있어요. 슬롯 모양은 화면 글자로 구별이 안 되니 장착 뒤 장식주 단계에서 확인해요.`);
     }
     push({ do: "key", key: "Space", after: 0.5, note: "호석 장착" });
@@ -140,7 +151,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   // 4. 장식주
   if (run.decos.length) {
     steps.push({ do: "key", key: "Right", hold: 0.2, expect: EDIT, note: "장식주 편집 화면" });
-    if (run.removeAll) steps.push({ do: "stop", note: "장식품 모두 해제가 필요해요 (아직 자동화 안 함): R → 장식품 모두 해제 뒤 다시 실행" });
+    if (run.removeAll) steps.push({ do: "hand", note: "장식품 모두 해제 (아직 자동화 안 함): R → 장식품 모두 해제", expect: EDIT, timeout: 5 });
     // 재고에서 넣는 칸을 먼저 하고, 다른 장비에서 빼 와야 하는 칸은 끝에 모아서 멈춘다 (빼 오기는 아직 자동 아님)
     const later: string[] = [];
     for (const d of run.decos) {
@@ -170,10 +181,13 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
         ],
       });
       steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080001 PNL_Group12\\)", missing: 1, target: page, next: "D", prev: "A", note: `목록 ${page}페이지` });
-      steps.push({ do: "move", x: 300, y: 254 + 35 * (line - 1), expect: DECO_ITEM(d.want), timeout: 1.5, note: `목록 ${line}번째 줄 ${d.want}` });
+      // 줄 위치는 마우스로: 아래 줄로 갈수록 어긋날 수 있어(2026-12-20 10번째 줄에서 한 줄 밀림) 예상 줄 → 위 → 아래 → 두 줄 위·아래 순으로 올려 본다
+      const rows = [0, -1, 1, -2, 2].map((k) => line - 1 + k).filter((r) => r >= 0 && r < 12);
+      steps.push({ do: "pick", x: 300, ys: rows.map((r) => Math.round(248 + 34.5 * r)), expect: DECO_ITEM(d.want), timeout: 0.7, note: `목록 ${line}번째 줄 ${d.want}` });
       steps.push({ do: "key", key: "Space", expect: `SCG_List03/${d.editIndex === 0 ? "ITM_\\w+" : `item${d.editIndex}`} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
     }
-    if (later.length) steps.push({ do: "stop", note: `손으로 할 장식주: ${later.join(", ")}` });
+    // 빼 오기는 아직 자동이 아니라 손으로: 실행 스크립트가 소리를 내고 기다렸다가, 사용자가 끝내면 편집 화면인지 확인하고 이어서 (2026-12-20)
+    if (later.length) steps.push({ do: "hand", note: `손으로 할 장식주: ${later.join(", ")}`, expect: EDIT, timeout: 5 });
     steps.push({ do: "key", key: "Left", hold: 0.2, expect: SLOT_LIST, note: "편집 화면 나오기" });
   }
 
@@ -219,6 +233,18 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   return { name: build.name, frame: { w: 1456, h: 819 }, steps, warnings };
 }
 
+type RunPlan = ReturnType<typeof makeRunPlan>;
+
+/** 여러 세트 계획을 하나로: 세트마다 시작 단계(Esc 로 장비 칸 목록까지)가 있어서 그대로 이어 붙이면 된다 */
+export function joinPlans(plans: RunPlan[]): RunPlan {
+  const steps: Step[] = [];
+  plans.forEach((p, i) => {
+    steps.push({ do: "sleep", sec: 0.3, note: `── ${i + 1}/${plans.length} ${p.name} ──` });
+    steps.push(...p.steps);
+  });
+  return { name: plans.map((p) => p.name).join(" + "), frame: plans[0].frame, steps, warnings: plans.flatMap((p) => p.warnings.map((w) => `${p.name}: ${w}`)) };
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const flag = (k: string) => {
@@ -231,20 +257,31 @@ if (import.meta.main) {
   const save = args.includes("--save");
   if (save) args.splice(args.indexOf("--save"), 1);
   const slot = flag("--slot");
+  // --from N: 앞 N-1 세트는 이미 끝났다고 보고(상자만 그만큼 진행) N번째 세트부터 계획 (멈춘 곳에서 이어 하기)
+  const from = Number(flag("--from") ?? 1);
   const name = flag("--name");
-  const [buildsPath, boxPath, talismansPath, wanted] = args;
+  const [buildsPath, boxPath, talismansPath, ...wanted] = args;
   if (!buildsPath || !boxPath || !talismansPath) {
-    console.error('node scripts/equip-plan.ts <wilds-sim-builds.json> <box.json> <talismans.json> ["세팅 이름"] [--slot N] [--name 이름] [--save]');
+    console.error('node scripts/equip-plan.ts <wilds-sim-builds.json> <box.json> <talismans.json> ["세팅 이름" ...] [--slot N] [--name 이름] [--save]');
+    console.error("  세팅 이름을 여러 개 주면 차례로 끼우고, --slot N 부터 한 칸씩 마이 세트에 등록, --save 는 맨 끝에 한 번만");
     process.exit(1);
   }
   const builds = JSON.parse(readFileSync(buildsPath, "utf8")) as BuildsFileV1;
-  const box = JSON.parse(readFileSync(boxPath, "utf8"));
+  let box = JSON.parse(readFileSync(boxPath, "utf8"));
   const artian = (JSON.parse(readFileSync(talismansPath, "utf8")) as { artian?: [] }).artian ?? [];
-  const build = wanted ? builds.builds.find((b) => b.name === wanted) : builds.builds.find((b) => b.current) ?? builds.builds[0];
-  if (!build) throw new Error(`세팅 "${wanted}" 없음`);
+  const list = wanted.length ? wanted.map((w) => builds.builds.find((b) => b.name === w) ?? (() => { throw new Error(`세팅 "${w}" 없음`); })()) : [builds.builds.find((b) => b.current) ?? builds.builds[0]];
+  if (name && list.length > 1) throw new Error("--name 은 세트 하나일 때만 (여러 개면 세팅 이름 그대로)");
   const data = JSON.parse(readFileSync(new URL("../public/data/wilds-data.json", import.meta.url), "utf8"));
-  const guide = makeGuide(build, box, artian, gameInfo(data));
-  const plan = makeRunPlan(build, guide.run, { slot: slot ? Number(slot) : undefined, name, save });
-  for (const w of [...guide.warnings, ...plan.warnings]) console.error(`확인: ${w}`);
-  console.log(JSON.stringify(plan, null, 1));
+  const game = gameInfo(data);
+  const plans = list.flatMap((build, i) => {
+    // 앞 세트를 끼운 뒤의 상자(장식주 재고·배치)로 다음 세트를 계획한다
+    const guide = makeGuide(build, box, artian, game);
+    box = guide.next;
+    if (i + 1 < from) return [];
+    const plan = makeRunPlan(build, guide.run, { slot: slot ? Number(slot) + i : undefined, name, save: save && i === list.length - 1 });
+    for (const w of [...guide.warnings, ...plan.warnings]) console.error(`확인(${build.name}): ${w}`);
+    return [plan];
+  });
+  const out = plans.length === 1 ? plans[0] : joinPlans(plans);
+  console.log(JSON.stringify(out, null, 1));
 }
