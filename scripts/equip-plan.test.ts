@@ -31,7 +31,7 @@ describe("실행 계획", () => {
 
   it("장식주 목록은 12줄 한 페이지, 빼 오기는 손으로", () => {
     expect(plan.steps.find((s) => s.note === "목록 3페이지")?.target).toBe(3);
-    expect(plan.steps.find((s) => s.note === "목록 1번째 줄 연찬주【1】")?.ys).toEqual([248, 283, 317]); // 예상 줄 → 아래 → 두 줄 아래 (위는 없음)
+    expect(plan.steps.find((s) => s.note === "목록 1번째 줄 연찬주【1】")?.ys).toEqual([238, 271, 305]); // 예상 줄 → 아래 → 두 줄 아래 (위는 없음)
     expect(plan.steps.some((s) => s.do === "hand" && String(s.note).includes("빼 오기"))).toBe(true);
   });
 

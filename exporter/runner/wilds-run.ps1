@@ -188,8 +188,15 @@ function MoveTo([double]$x, [double]$y) {
   Check-Safety
   if ($DryRun) { return }
   if ($Mock) { Add-Content -Path $Mock -Value "move $x $y"; return }
-  $sx = [int][Math]::Round($x * [WsInput]::ScreenW() / $Frame.w)
-  $sy = [int][Math]::Round($y * [WsInput]::ScreenH() / $Frame.h)
+  $w = [double][WsInput]::ScreenW(); $h = [double][WsInput]::ScreenH()
+  $sx = [int][Math]::Round($x * $w / $Frame.w)
+  $sy = [int][Math]::Round($y * $h / $Frame.h)
+  # 기준 좌표는 16:9 화면에 21:9 게임(위아래 검은 띠)을 띄운 PC 에서 쟀다.
+  # 화면 자체가 21:9 면 게임이 화면을 꽉 채우므로 검은 띠만큼 빼고 맞춘다 (2026-12-22 5120x2160 확인)
+  if (($Frame.w / $Frame.h) -lt 2 -and ($w / $h) -gt 2.2) {
+    $gameH = $Frame.w * $h / $w
+    $sy = [int][Math]::Round(($y - ($Frame.h - $gameH) / 2) * $h / $gameH)
+  }
   # 게임이 마우스 올림을 알아채도록 근처에 한 번 옮긴 뒤 목표로 (2026-12-18 확인한 요령)
   [WsInput]::MoveAbs($sx + 12, $sy + 12); Start-Sleep -Milliseconds 60
   [WsInput]::MoveAbs($sx, $sy); Start-Sleep -Milliseconds 60
@@ -261,7 +268,8 @@ function Run-Steps($steps, [string]$prefix) {
         $found = $false
         foreach ($y in $s.ys) {
           MoveTo $s.x $y
-          if (Wait-Match $expect $timeout) { $found = $true; break }
+          # 마우스가 지나가는 줄에 잠깐 맞았다가 옆 줄로 옮겨 갈 수 있어, 잠시 뒤에도 그대로일 때만 인정
+          if (Wait-Match $expect $timeout) { Start-Sleep -Milliseconds 250; if (Wait-Match $expect 0.05) { $found = $true; break } }
         }
         if (-not $found) { throw [StopRun]::new("$id 후보 줄에서 못 찾음: '$expect' ($note)") }
         $expect = ""
