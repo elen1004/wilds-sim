@@ -11,6 +11,7 @@
 ```
 node scripts/equip-plan.ts <wilds-sim-builds.json> <box.json> <talismans.json> "세팅 이름" --slot 48 --save > plan.json
 ```
+- 세팅 파일을 따로 내보내지 않아도 동기화 폴더의 `wilds-sim-sync.json` 에서 꺼낼 수 있어요: `node scripts/sync-builds.ts <wilds-sim-sync.json> <출력 폴더> "세팅 이름"` → 나온 `builds.json`·`artian.json` 을 위 명령의 첫째·셋째 자리에 넣기.
 - `box.json`·`talismans.json` 은 게임에서 F9 를 누르면 새로 저장돼요. 장식주 재고가 바뀌면 목록 위치가 달라지니 **계획 만들기 직전에 F9**.
 - `--slot N` 마이 세트 N번(빈칸이어야 함)에 등록, `--name` 이름(없으면 세팅 이름), `--save` 끝에 게임 저장.
 - **여러 세트**: 세팅 이름을 여러 개 주면 차례로 끼우고 `--slot N` 부터 한 칸씩 등록, 저장은 맨 끝에 한 번. 앞 세트를 끼운 뒤의 상자(장식주 재고·배치·장착 표시)를 계산해서 다음 세트를 계획해요(`nextBox`).
@@ -62,6 +63,7 @@ node scripts/equip-plan.ts <wilds-sim-builds.json> <box.json> <talismans.json> "
 
 ## 21:9 화면 PC (2026-12-22, 5120x2160)
 - 계획의 좌표는 16:9 화면에 21:9 게임(위아래 검은 띠)을 띄운 PC 기준. 화면이 21:9 면 `wilds-run.ps1` 이 검은 띠만큼 빼고 맞춰요. 같은 계획 파일을 두 PC 에서 그대로 써요.
+- 시험: "암기소 공세 건랜스" 장식주 17칸·마이 세트 등록·저장까지 89.2초, 멈춤 없이 성공.
 - 마우스가 지나가던 줄에 잠깐 맞아 옆 줄을 누른 일이 있어, `pick` 은 0.25초 뒤에도 같은 줄일 때만 인정해요.
 
 ## 계획이 알아서 하는 것 (2026-12-19 추가)
