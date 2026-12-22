@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import type { BuildSummary, GameIndex } from "../core/build.ts";
 import type { Condition, DamageResult, DamageSettings, SharpColor, WeaponStats } from "../core/damage.ts";
 import {
-  CONDITIONS, DEFAULT_MOTION, MELEE, SHARP_COLORS, SHARP_KO, alwaysOnSettings, damageOfSummary, defaultDamageSettings, elementRateOf, displayFactor, shellShareOf, uptimeOf, weaponStats,
+  CONDITIONS, DEFAULT_MOTION, MELEE, SHARP_COLORS, SHARP_KO, alwaysOnSettings, damageOfSummary, defaultDamageSettings, elementFocusOf, elementRateOf, displayFactor, sharpDropOf, shellShareOf, uptimeOf, weaponStats,
 } from "../core/damage.ts";
 import type { Profile } from "../core/profile.ts";
 import { usePersistentState } from "./usePersistentState.ts";
@@ -127,11 +127,23 @@ export function DamageSettingsEditor({
           {shown.map(slider)}
         </>
       )}
+      {kind && elementFocusOf(settings, kind) !== 1 && (
+        <p className="small muted">
+          속성 우선도 ×{elementFocusOf(settings, kind)}: 추천 순서를 정할 때만 속성 대미지를 더 크게 쳐요. 그래서 기대 대미지가 조금 낮은 세팅이 위에 올 수 있어요 (계산 가정에서 1 로 하면 대미지 순).
+        </p>
+      )}
       <button type="button" className="link small" onClick={() => setOpen((o) => !o)}>
-        {open ? "계산 가정 접기" : "계산 가정 바꾸기 (약점 비율·육질·모션값·포격 비중·예리도·부적·식사)"}
+        {open ? "계산 가정 접기" : "계산 가정 바꾸기 (속성 우선도·약점 비율·육질·모션값·포격 비중·예리도·부적·식사)"}
       </button>
       {open && (
         <div className="assumptions small">
+          {kind && (
+            <label className="uptime">
+              <span>속성 우선도 (추천할 때 속성 대미지를 몇 배로 칠지. 1 = 대미지 그대로)</span>
+              <input type="range" min={1} max={4} step={0.5} value={elementFocusOf(settings, kind)} onChange={(e) => edit({ elementFocus: Number(e.target.value) })} />
+              <span className="num">×{elementFocusOf(settings, kind)}</span>
+            </label>
+          )}
           <label className="uptime">
             <span>약점 부위를 때리는 비율 (약점 특효)</span>
             <input type="range" min={0} max={100} step={5} value={Math.round(settings.weakPoint * 100)} onChange={(e) => edit({ weakPoint: Number(e.target.value) / 100 })} />
@@ -178,6 +190,13 @@ export function DamageSettingsEditor({
               <span>포격 비중 (전체 대미지 중 포격 몫, 회심 무관)</span>
               <input type="range" min={0} max={100} step={5} value={Math.round(shellShareOf(settings, kind) * 100)} onChange={(e) => edit({ shellShare: Number(e.target.value) / 100 })} />
               <span className="num">{pct(shellShareOf(settings, kind))}</span>
+            </label>
+          )}
+          {kind && MELEE.has(kind) && settings.sharpness === "auto" && (
+            <label className="uptime">
+              <span>예리도가 한 단계 떨어진 채 때리는 비율 (칼날 연마·명검·달인의 재주가 줄여 줌)</span>
+              <input type="range" min={0} max={100} step={5} value={Math.round(sharpDropOf(settings, kind) * 100)} onChange={(e) => edit({ sharpDrop: Number(e.target.value) / 100 })} />
+              <span className="num">{pct(sharpDropOf(settings, kind))}</span>
             </label>
           )}
           <label className="num-row">

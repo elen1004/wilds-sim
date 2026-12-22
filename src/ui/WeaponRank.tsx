@@ -146,7 +146,7 @@ function WeaponRow({
           )}
         </td>
         <td className={d !== undefined && top !== undefined && d < top - 1e-6 ? "warn" : "muted"}>
-          {d !== undefined && top !== undefined ? (d < top - 1e-6 ? pct(((d - top) / top) * 100) : "1등") : ""}
+          {d !== undefined && top !== undefined ? (Math.abs(d - top) > 1e-6 ? pct(((d - top) / top) * 100) : "1등") : ""}
         </td>
         <td>
           {entry.hit && (

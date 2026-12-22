@@ -659,7 +659,7 @@ function HitCard({
           {hit.damage !== undefined && (
             <>
               기대 대미지 <strong className="dmg">{hit.damage.toFixed(1)}</strong>
-              {bestDamage && hit.damage < bestDamage && <span className="muted small"> ({(((hit.damage - bestDamage) / bestDamage) * 100).toFixed(1)}%)</span>}
+              {bestDamage && Math.abs(hit.damage - bestDamage) > 1e-6 && <span className="muted small"> ({hit.damage > bestDamage ? "+" : ""}{(((hit.damage - bestDamage) / bestDamage) * 100).toFixed(1)}%)</span>}
               {" · "}
             </>
           )}
