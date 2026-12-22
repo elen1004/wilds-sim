@@ -12,7 +12,7 @@ import type { DamageSettings, SharpColor, WeaponStats } from "./damage.ts";
 import { MELEE, SHARP_COLORS, damageFromLevels, damageIndex, topSharpness, weaponStats } from "./damage.ts";
 import type { ElementType, OwnedArtian } from "./profile.ts";
 import type { SearchHit, SearchInput, Solver } from "./search.ts";
-import { search } from "./search.ts";
+import { scoreOf, search } from "./search.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 
 /** 처음에 전체 방어구로 푸는 무기 수 (방어구 모음 만들기) */
@@ -121,7 +121,7 @@ export function weaponDominates(ix: GameIndex, a: WeaponCandidate, b: WeaponCand
 
 // ---------------- 상한 ----------------
 
-/** 대미지 스킬을 모두 최대로 올렸을 때의 1타 대미지 (어떤 빌드로도 이보다 클 수 없음) */
+/** 대미지 스킬을 모두 최대로 올렸을 때의 순위 값 (속성 우선도가 1 이면 1타 대미지. 어떤 빌드로도 이보다 클 수 없음) */
 export function damageBound(ix: GameIndex, w: WeaponStats, settings: DamageSettings): number {
   const di = damageIndex(ix);
   const levels = new Map<string, number>();
@@ -131,7 +131,7 @@ export function damageBound(ix: GameIndex, w: WeaponStats, settings: DamageSetti
     const key = di.keyOf.get(id)!;
     levels.set(key, Math.max(levels.get(key) ?? 0, max));
   }
-  return damageFromLevels(di, w, levels, settings).hit;
+  return damageFromLevels(di, w, levels, settings).score;
 }
 
 /** 약점 속성 설정을 무기 하나의 대미지 설정으로 */
@@ -184,7 +184,7 @@ export function rankWeapons(
 
   const done: WeaponRankEntry[] = [];
   const nth = () => {
-    const ok = done.filter((e) => e.hit).map((e) => e.hit!.damage!).sort((a, b) => b - a);
+    const ok = done.filter((e) => e.hit).map((e) => scoreOf(e.hit!)).sort((a, b) => b - a);
     return ok.length >= top ? ok[top - 1] : -Infinity;
   };
   const refine = Math.min(REFINE, top);
@@ -209,9 +209,9 @@ export function rankWeapons(
     const out = search(searchInput(queue[i], { limit: best ? 1 : 5 }, best, best ? 2 : undefined), solve);
     for (const h of out.hits) for (const p of ARMOR_PARTS) pool.add(h.build.armor[p]!.pieceId);
     done.push({ ...queue[i], hit: out.hits[0] ?? null });
-    if (out.hits[0] && out.hits[0].damage! > bestDamage) {
+    if (out.hits[0] && scoreOf(out.hits[0]) > bestDamage) {
       best = out.hits[0].build;
-      bestDamage = out.hits[0].damage!;
+      bestDamage = scoreOf(out.hits[0]);
     }
     tick();
   }
@@ -242,7 +242,7 @@ export function rankWeapons(
   for (const e of sortEntries(done).slice(0, refine)) {
     if (e.estimated) {
       const full = search(searchInput(e, {}, e.hit!.build, 2), solve).hits[0];
-      if (full && full.damage! > e.hit!.damage!) e.hit = full;
+      if (full && scoreOf(full) > scoreOf(e.hit!)) e.hit = full;
       delete e.estimated;
     }
     tick();
@@ -268,4 +268,4 @@ export function rankWeapons(
 }
 
 const sortEntries = (list: WeaponRankEntry[]) =>
-  [...list].sort((a, b) => (b.hit ? 1 : 0) - (a.hit ? 1 : 0) || (b.hit?.damage ?? 0) - (a.hit?.damage ?? 0) || b.bound - a.bound);
+  [...list].sort((a, b) => (b.hit ? 1 : 0) - (a.hit ? 1 : 0) || (b.hit ? scoreOf(b.hit) : 0) - (a.hit ? scoreOf(a.hit) : 0) || b.bound - a.bound);

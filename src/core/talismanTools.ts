@@ -4,7 +4,7 @@
 import type { OwnedTalisman } from "../data/talismans.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import type { SearchInput, Solver } from "./search.ts";
-import { damageRelevantSkills, resistRelevantSkills, search } from "./search.ts";
+import { damageRelevantSkills, resistRelevantSkills, scoreOf, search } from "./search.ts";
 import { slotsCover } from "./talismanPool.ts";
 
 // ---------------- 정리 ----------------
@@ -47,7 +47,7 @@ export function dominatedTalismans(list: OwnedTalisman[]): Dominated[] {
 // ---------------- 목표 빌드별 순위 ----------------
 
 /** damage: 대미지 목표일 때 1타 기대 대미지, resist: 내성 조건이 있을 때 고른 속성 내성 합 */
-export type Outcome = { ok: boolean; spareSlots: number; defense: number; damage?: number; resist?: number };
+export type Outcome = { ok: boolean; spareSlots: number; defense: number; damage?: number; score?: number; resist?: number };
 
 const FAILED: Outcome = { ok: false, spareSlots: 0, defense: 0 };
 
@@ -59,19 +59,19 @@ const outcomeOf = (input: SearchInput, solve: Solver): Outcome => {
         ok: true,
         spareSlots: hit.spareSlots,
         defense: hit.defense,
-        ...(hit.damage !== undefined ? { damage: hit.damage } : {}),
+        ...(hit.damage !== undefined ? { damage: hit.damage, score: hit.score } : {}),
         ...(hit.resist !== undefined ? { resist: hit.resist } : {}),
       }
     : FAILED;
 };
 
-/** a 가 b 보다 나으면 양수. 대미지는 0.01% 안쪽 차이는 같다고 본다 */
+/** a 가 b 보다 나으면 양수. 대미지(속성 우선도 반영)는 0.01% 안쪽 차이는 같다고 본다 */
 export function compareOutcome(a: Outcome, b: Outcome): number {
   if (a.ok !== b.ok) return a.ok ? 1 : -1;
   if (!a.ok) return 0;
   if (a.damage !== undefined && b.damage !== undefined) {
-    const d = a.damage - b.damage;
-    if (Math.abs(d) > 1e-4 * Math.max(a.damage, b.damage)) return d;
+    const d = scoreOf(a) - scoreOf(b);
+    if (Math.abs(d) > 1e-4 * Math.max(scoreOf(a), scoreOf(b))) return d;
   } else if (a.damage !== undefined || b.damage !== undefined) {
     // 대미지를 계산하지 못한(생략한) 쪽을 뒤로
     return a.damage !== undefined ? 1 : -1;
@@ -184,7 +184,7 @@ function rankByDamage(input: SearchInput, solve: Solver, onProgress?: (done: num
   const noTalisman = search(fast({ talismans: [], limit: 3 }), solve);
   tick();
   const baseline: Outcome = noTalisman.hits[0]
-    ? { ok: true, spareSlots: noTalisman.hits[0].spareSlots, defense: noTalisman.hits[0].defense, damage: noTalisman.hits[0].damage }
+    ? { ok: true, spareSlots: noTalisman.hits[0].spareSlots, defense: noTalisman.hits[0].defense, damage: noTalisman.hits[0].damage, score: noTalisman.hits[0].score }
     : FAILED;
   const pool = new Set<number>();
   for (const h of [...noTalisman.hits, ...withAll.hits]) for (const p of ARMOR_PARTS) pool.add(h.build.armor[p]!.pieceId);

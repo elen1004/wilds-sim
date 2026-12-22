@@ -73,6 +73,8 @@ export type SearchHit = {
   defense: number;
   /** 대미지 목표일 때 1타 기대 대미지 */
   damage?: number;
+  /** 대미지 목표의 순위 값 (속성 우선도 반영). 이 값이 큰 순서로 줄 세움 */
+  score?: number;
   /** 내성 조건이 있을 때 고른 속성들의 내성 합 (방어구 + 스킬) */
   resist?: number;
 };
@@ -646,6 +648,17 @@ export function hitDamage(input: SearchInput, build: Build): number {
   return damageOfSummary(input.ix, summarize(build, input.ix), d.weapon, d.settings).hit;
 }
 
+/** 기대 대미지와 순위 값(속성 우선도 반영)을 채운다 */
+function setDamage(input: SearchInput, h: SearchHit): void {
+  const d = input.damage!;
+  const r = damageOfSummary(input.ix, summarize(h.build, input.ix), d.weapon, d.settings);
+  h.damage = r.hit;
+  h.score = r.score;
+}
+
+/** 대미지 목표의 순위 값. 속성 우선도가 1 이면 기대 대미지와 같음 */
+export const scoreOf = (h: { damage?: number; score?: number }): number => h.score ?? h.damage ?? -Infinity;
+
 const maxLevelOf = (input: SearchInput, n: Need) =>
   n.bonus ? Math.max(0, ...(input.ix.bonus.get(n.skillId)?.thresholds.map((t) => t.level) ?? [])) : (input.ix.skill.get(n.skillId)?.maxLevel ?? 0);
 
@@ -660,7 +673,7 @@ function levelWeights(input: SearchInput, needs: Need[], ref: Map<string, number
     const at = (l: number) => {
       const levels = new Map(ref);
       levels.set(key, l);
-      return Math.log(Math.max(1e-9, damageFromLevels(di, d.weapon, levels, d.settings).hit));
+      return Math.log(Math.max(1e-9, damageFromLevels(di, d.weapon, levels, d.settings).score));
     };
     const maxL = maxLevelOf(input, n);
     const w: number[] = [];
@@ -727,9 +740,9 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
     stats.solves++;
     if (result.status !== "Optimal") break;
     const hit = toBuild(input, model, result.values);
-    hit.damage = hitDamage(input, hit.build);
+    setDamage(input, hit);
     if (input.resist) hit.resist = hitResist(input, hit.build);
-    if (!best || hit.damage > best.damage! + 1e-9) {
+    if (!best || scoreOf(hit) > scoreOf(best) + 1e-9) {
       best = hit;
       bestWeights = weights;
     }
@@ -747,16 +760,16 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
     const model = buildModel(input, needs, { levelWeights: bestWeights!, resist })!;
     const armorKey = (h: SearchHit) => ARMOR_PARTS.map((p) => h.build.armor[p]?.pieceId).join();
     for (const h of collect(input, model, limit, solve, stats, DAMAGE_GAP)) {
-      h.damage = hitDamage(input, h.build);
+      setDamage(input, h);
       const same = hits.findIndex((x) => armorKey(x) === armorKey(h));
       if (same < 0) hits.push(h);
-      else if (h.damage > hits[same].damage! + 1e-9) hits[same] = h;
+      else if (scoreOf(h) > scoreOf(hits[same]) + 1e-9) hits[same] = h;
     }
   }
   for (const h of hits) {
-    if (fillSpareSlots(input.ix, h.build)) h.damage = hitDamage(input, h.build);
+    if (fillSpareSlots(input.ix, h.build)) setDamage(input, h);
   }
-  hits.sort((a, b) => b.damage! - a.damage! || b.spareSlots - a.spareSlots || b.defense - a.defense);
+  hits.sort((a, b) => scoreOf(b) - scoreOf(a) || b.spareSlots - a.spareSlots || b.defense - a.defense);
   stats.ms = Date.now() - started;
   return { status: "ok", hits: hits.slice(0, limit), stats };
 }

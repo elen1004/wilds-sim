@@ -181,7 +181,8 @@ describe("대미지 공식", () => {
     const fire: WeaponStats = { ...plain, kind: "dual-blades", element: { type: "fire", value: 30 } };
     const r = damageFromLevels(di, fire, levels({ "불속성 공격 강화": 3, "물속성 공격 강화": 3 }), exact);
     expect(r.element).toBeCloseTo(30 * 1.2 + 6, 6);
-    expect(r.efe).toBeCloseTo((30 * 1.2 + 6) * 1.15, 6);
+    // 쌍검 기본: 40% 는 예리도가 한 단계(하양 → 파랑) 떨어진 채 때림
+    expect(r.efe).toBeCloseTo((30 * 1.2 + 6) * (1.15 * 0.6 + 1.0625 * 0.4), 6);
     // 예리도 노랑까지, 장인 [4, 1]: 장인 4 까지 노랑, 5 에서 초록
     const bone: WeaponStats = { ...plain, sharpness: { red: 50, orange: 80, yellow: 70, green: 0, blue: 0, white: 0, purple: 0 }, handicraft: [4, 1] };
     expect(topSharpness(bone, 4)).toBe("yellow");
@@ -244,8 +245,41 @@ describe("대미지 공식", () => {
   });
 
   it("계산하지 않은 스킬을 알려 줌", () => {
-    const r = damageFromLevels(di, plain, levels({ "회심격【속성】": 1, 공격: 1 }), exact);
-    expect(r.notCounted).toEqual(["회심격【속성】"]);
+    const r = damageFromLevels(di, plain, levels({ "속성 변환": 1, 공격: 1 }), exact);
+    expect(r.notCounted).toEqual(["속성 변환"]);
+  });
+});
+
+describe("속성 회심·예리도 유지·속성 우선도", () => {
+  const fire = (kind: WeaponStats["kind"], affinity = 100): WeaponStats => ({ ...plain, kind, affinity, element: { type: "fire", value: 30 } });
+
+  it("회심격【속성】은 회심률만큼 속성에 곱하고, 중량 무기군이 더 큼", () => {
+    const rate = (kind: WeaponStats["kind"], lv: number, aff = 100) =>
+      damageFromLevels(di, fire(kind, aff), levels({ "회심격【속성】": lv }), exact).efe / damageFromLevels(di, fire(kind, aff), levels({}), exact).efe;
+    expect([1, 2, 3].map((l) => +rate("dual-blades", l).toFixed(4))).toEqual([1.05, 1.1, 1.15]);
+    expect([1, 2, 3].map((l) => +rate("great-sword", l).toFixed(4))).toEqual([1.07, 1.14, 1.21]);
+    expect(rate("dual-blades", 3, 50)).toBeCloseTo(1.075, 9);
+    expect(rate("dual-blades", 3, -20)).toBeCloseTo(1, 9);
+  });
+
+  it("예리도 유지 스킬은 떨어진 채 때리는 비율을 줄이고, 비율 0 인 무기엔 영향 없음", () => {
+    const s = { ...defaultDamageSettings(), sharpDrop: 0.4 };
+    const efr = (o: Record<string, number>, set = s) => damageFromLevels(di, { ...fire("dual-blades"), sharpness: null }, levels(o), set).efr;
+    const none = efr({});
+    for (const o of [{ 명검: 3 }, { "칼날 연마": 3 }, { "달인의 재주": 1 }] as Record<string, number>[]) expect(efr(o)).toBeGreaterThan(none);
+    const full = efr({}, { ...s, sharpDrop: 0 });
+    expect(none / full).toBeCloseTo((1.32 * 0.6 + 1.2 * 0.4) / 1.32, 9);
+    expect(efr({ 명검: 3 }, { ...s, sharpDrop: 0 })).toBe(full);
+    const gs = { ...fire("great-sword"), sharpness: null };
+    expect(damageFromLevels(di, gs, levels({ 명검: 3 }), defaultDamageSettings()).efr).toBe(damageFromLevels(di, gs, levels({}), defaultDamageSettings()).efr);
+  });
+
+  it("속성 우선도는 순위 값만 바꾸고 보여 주는 대미지는 그대로", () => {
+    const at = (elementFocus: number | null, kind: WeaponStats["kind"] = "dual-blades") => damageFromLevels(di, fire(kind), levels({}), { ...defaultDamageSettings(), elementFocus });
+    expect(at(1).score).toBeCloseTo(at(1).hit, 9);
+    expect(at(3).hit).toBe(at(1).hit);
+    expect(at(null).score).toBeGreaterThan(at(null).hit); // 쌍검 기본
+    expect(at(null, "great-sword").score).toBeCloseTo(at(null, "great-sword").hit, 9);
   });
 });
 
@@ -315,6 +349,26 @@ describe("무기종 규칙", () => {
         const sk = decoSkills(d);
         if (sk.includes(sid("용속성 공격 강화")) && ix.decoration.get(d)!.slot === 3 && sk.length === 1) throw new Error("덤 없는 파룡주Ⅲ 대신 파룡-명검·장인주가 나와야 함");
       }
+    }
+  }, 60_000);
+
+  it("쌍검은 혼신 없이 속성·연격·선전호응·전화위복 쪽을 고른다", () => {
+    const w = ix.weapon.get(wid("아티아 쌍검 (R8)"))!;
+    for (const [attack, value] of [[200, 350], [220, 500]]) {
+      const weapon = weaponStats(w, { attack, affinity: 5, element: { type: "fire", value } });
+      const find = (elementFocus: number | null) =>
+        search({ ix, weaponId: w.id, talismans: [], transcended: [], required: [], damage: { weapon, settings: { ...defaultDamageSettings(), elementFocus } }, limit: 1 }, solve).hits[0];
+      const hit = find(null);
+      const s = summarize(hit.build, ix);
+      const lv = (n: string) => s.skills.find((x) => x.skillId === sid(n))?.level ?? 0;
+      expect(lv("혼신")).toBe(0);
+      expect(lv("연격")).toBe(5);
+      expect(lv("전화위복")).toBe(3);
+      expect(lv("불속성 공격 강화")).toBe(3);
+      expect(lv("회심격【속성】")).toBe(3);
+      expect(s.bonuses.find((b) => b.skillId === sid("거극룡의 묵시록"))?.level ?? 0).toBeGreaterThanOrEqual(1);
+      // 속성을 먼저 골라도 대미지 손해는 작다
+      expect(hit.damage!).toBeGreaterThan(find(1).damage! * 0.97);
     }
   }, 60_000);
 

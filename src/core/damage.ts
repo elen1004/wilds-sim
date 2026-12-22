@@ -4,13 +4,13 @@
 // 공식 (한 번 때릴 때의 기댓값, 모든 값은 표시값이 아닌 실제값):
 //   물리 = (무기 공격력 × 배율들 + 더하기들) × 예리도 물리 보정 × 회심 기댓값
 //   회심 기댓값 = 회심률 ≥ 0 이면 1 + 회심률 × (회심 배율 − 1), 음수면 1 − |회심률| × 0.25
-//   속성 = (무기 속성값 × 배율 + 더하기) × 예리도 속성 보정   (속성은 회심을 타지 않는 것으로 봄)
+//   속성 = (무기 속성값 × 배율 + 더하기) × 예리도 속성 보정   (회심격【속성】이 있을 때만 회심을 탐)
 //   1타 대미지 = 물리 × 모션값/100 × 물리 육질/100 + 속성 × 기술별 속성 배율 × 속성 육질/100
 //   기술별 속성 배율 = 게임 기술 데이터의 _StatusAttrRate (랜스 찌르기 1.2 등). 평균 모션값에 맞춰 무기종별 평균을 쓴다
 //   건랜스 포격 = 공격력 × 포술 배율 (회심·슈퍼회심·예리도·육질을 타지 않음. 사용자 경험 규칙 2026-12-18)
 //   건랜스 1타 = (1 − 포격 비중) × 위 1타 + 포격 비중 × 포격 1발 (포격 1발은 회심 없는 평균 1타 크기로 맞춤)
 // 조건부 스킬은 "가동률"(0~1)만큼 효과를 평균낸다 (예: 도전자 50% → 공격력 +20 × 0.5).
-// 확실한 수치를 못 구한 스킬(연격·회심격【속성】 등)은 계산에 넣지 않고 따로 알려 준다.
+// 확실한 수치를 못 구한 스킬(속성 변환·쇄인자격 등)은 계산에 넣지 않고 따로 알려 준다.
 
 import type { Sharpness, SkillLevel, Weapon, WeaponKind } from "../data/schema.ts";
 import type { BuildSummary, GameIndex } from "./build.ts";
@@ -114,6 +114,10 @@ export type DamageSettings = {
   charmAttack: number;
   /** 식사 공격력 (실제값). 수련장 로그의 식사 효과 +5 */
   mealAttack: number;
+  /** 예리도가 한 단계 떨어진 채 때리는 비율 0~1. null 이면 무기종 기본값 (sharpDropOf). 예리도가 "auto" 일 때만 */
+  sharpDrop?: number | null;
+  /** 추천 순위를 매길 때 속성 대미지를 몇 배로 칠지. null 이면 무기종 기본값 (elementFocusOf). 보여 주는 대미지는 그대로 */
+  elementFocus?: number | null;
   /**
    * 괴력의 씨앗(아이템 공격력) 값. 암기소의 힘 공격력은 괴력의 씨앗과 겹쳐 쓰여 큰 쪽만 남으므로,
    * 씨앗을 늘 먹는다고 보고 암기소의 힘은 (스킬값 − 이 값)만 더함. 0 이면 스킬값 그대로 (사용자 2026-12-19)
@@ -130,6 +134,8 @@ export const defaultDamageSettings = (): DamageSettings => ({
   motion: null,
   elementRate: null,
   shellShare: null,
+  sharpDrop: null,
+  elementFocus: null,
   sharpness: "auto",
   charmAttack: 6,
   mealAttack: 5,
@@ -139,13 +145,35 @@ export const defaultDamageSettings = (): DamageSettings => ({
 /**
  * 무기종별 기본 가동률 (사용자 실전 경험). 직접 바꾼 값이 있으면 그게 먼저.
  * 건랜스 2026-12-18: 포격 반동·가드 깎임으로 체력이 가득인 때가 거의 없어 완전 충전은 짧고, 붉은 체력(앙심)은 길다.
+ * 쌍검 2026-12-22: 귀인화가 스태미나를 계속 써서 혼신이 거의 켜지지 않는다 (사용자: 혼신은 최하위. 커뮤니티 쌍검 가이드의 가정도 10%).
  */
 export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition, number>>>> = {
   gunlance: { fullHealth: 0.15, redHealth: 0.5 },
+  "dual-blades": { stamina: 0.05 },
 };
+
+/**
+ * 무기종별 "예리도가 한 단계 떨어진 채 때리는 비율" (예리도 유지 스킬이 없을 때, 가정치). 설정 sharpDrop 이 먼저.
+ * 쌍검은 타수가 많아 예리도가 빨리 닳는다 → 칼날 연마·명검·달인의 재주에 값어치를 준다 (사용자 2026-12-22).
+ */
+export const WEAPON_SHARP_DROP: Partial<Record<WeaponKind, number>> = { "dual-blades": 0.4 };
+
+export function sharpDropOf(settings: DamageSettings, kind: WeaponKind): number {
+  if (!MELEE.has(kind) || settings.sharpness !== "auto") return 0;
+  return Math.max(0, Math.min(1, settings.sharpDrop ?? WEAPON_SHARP_DROP[kind] ?? 0));
+}
 
 export const uptimeOf = (s: DamageSettings, c: Condition, kind?: WeaponKind | null): number =>
   s.uptime[c] ?? (kind ? WEAPON_UPTIME[kind]?.[c] : undefined) ?? CONDITIONS.find((x) => x.id === c)!.uptime;
+
+/**
+ * 무기종별 "속성 우선도": 추천할 때 속성 대미지를 몇 배로 치는지 (취향 값, 기본 1 = 대미지 그대로).
+ * 쌍검 2.5 (사용자 2026-12-22): 속성 강화·회심격【속성】·연격·선전호응·전화위복 쪽을 먼저 고른다. 화면의 대미지에는 곱하지 않는다.
+ */
+export const WEAPON_ELEMENT_FOCUS: Partial<Record<WeaponKind, number>> = { "dual-blades": 2.5 };
+
+export const elementFocusOf = (settings: DamageSettings, kind: WeaponKind): number =>
+  Math.max(0, settings.elementFocus ?? WEAPON_ELEMENT_FOCUS[kind] ?? 1);
 
 // ---------------- 스킬 효과 ----------------
 
@@ -162,6 +190,12 @@ type Mods = {
   handicraft: number;
   /** 포격에만 곱하는 배율 (포술) */
   shellMul: number;
+  /** 회심이 났을 때 속성에 곱하는 배율 (회심격【속성】) */
+  elementCritMul: number;
+  /** 예리도가 떨어진 채 때리는 비율에 곱하는 값 (명검·칼날 연마) */
+  sharpLoss: number;
+  /** 회심이 났을 때 예리도가 줄지 않을 확률 (달인의 재주) */
+  critNoLoss: number;
 };
 
 type Ctx = { settings: DamageSettings; kind: WeaponKind; element: ElementType | null; levels: Map<string, number> };
@@ -218,6 +252,19 @@ const EFFECTS: Record<string, Effect> = {
   HunterSkill_035: { canApply: (kind) => kind === "gunlance", apply: (m, v) => { m.shellMul *= v[3] / 100; } },
   // 장인: 레벨만 씀 (예리도 +10 × 레벨)
   HunterSkill_014: { apply: () => {} },
+  // 회심격【속성】: SkillData 값이 0 이라 PlayerSkillParam._AttrPowerRateData 의 표를 옮김 (MHWS-in-json 2026-12).
+  // 회심이 났을 때만 속성에 곱함. game8 의 무기군별 수치와 같음 (경량 1.05/1.1/1.15)
+  HunterSkill_003: {
+    apply: (m, _v, _u, c) => {
+      const lv = Math.min(3, Math.max(1, c.levels.get("HunterSkill_003") ?? 1)) - 1;
+      m.elementCritMul = (COALESCENCE_HEAVY.has(c.kind) ? ELEMENT_CRIT.heavy : ELEMENT_CRIT.light)[lv];
+    },
+  },
+  // 예리도 유지: 명검 [안 줄 확률%], 칼날 연마 [간 뒤 안 주는 시간(초)], 달인의 재주 [회심 때 안 줄 확률%].
+  // 예리도가 떨어진 채 때리는 비율(sharpDropOf)을 줄인다. 그 비율이 0 인 무기는 영향 없음
+  HunterSkill_015: { apply: (m, v) => { m.sharpLoss *= 1 - v[0] / 100; } },
+  HunterSkill_017: { apply: (m, v) => { m.sharpLoss *= Math.max(0, 1 - v[0] / SHARPEN_CYCLE); } },
+  HunterSkill_004: { apply: (m, v) => { m.critNoLoss = v[0] / 100; } },
   // 시리즈·그룹 스킬
   // 흑식룡의 힘 [감염 중, 극복 뒤]: Ⅰ(2부위)은 광룡증에 걸리게만 하고, 극복하면 누구나 받는 회심률 +15 가 붙음
   // (수련장 로그: 공격력 그대로, 회심률 73 → 88, 2026-12-17). Ⅱ는 여기에 공격력이 더해짐
@@ -266,6 +313,12 @@ for (const [key, element] of Object.entries(ELEMENT_ATTACK)) {
   EFFECTS[key] = { apply: (m, v, _u, c) => { if (c.element === element) { m.elementMul *= v[0] / 100; m.elementAdd += v[1]; } } };
 }
 
+/** 회심격【속성】 Lv1~3 의 속성 배율 (회심이 났을 때). 무기군은 전화위복과 같음 */
+const ELEMENT_CRIT = { heavy: [1.07, 1.14, 1.21], light: [1.05, 1.1, 1.15] };
+
+/** 숫돌로 갈고 다음에 갈 때까지 걸리는 시간(초, 가정치) — 칼날 연마가 덮는 몫 */
+const SHARPEN_CYCLE = 180;
+
 /** 연격 5회 연속 명중 뒤 [공격력, 속성(실제값)] 레벨 1~5. 대검·수렵피리, 쌍검·활, 보우건이 다르고 나머지는 같음 */
 type BurstTable = { attack: number[]; element: number[] };
 const BURST_DEFAULT: BurstTable = { attack: [8, 10, 12, 15, 18], element: [6, 8, 10, 12, 14] };
@@ -280,7 +333,7 @@ const BURST: Partial<Record<WeaponKind, BurstTable>> = {
 
 /** 대미지에 영향이 있지만 수치를 확실히 몰라 계산에 넣지 않은 스킬 */
 const NOT_COUNTED = new Set([
-  "회심격【속성】", "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
+  "속성 변환", "쇄인자격", "속성 흡수", "심안", "발도술【힘】",
   "화룡의 힘", "해룡의 와뢰", "염옥소의 반역", "오메가 공명", "암흑기사의 증표", "모피의 고양", "천인룡의 투지",
   "화무의 기도", "용화의 기도", "몽화의 기도", "축요의 기도", "눈사자의 투지", "권의 극에 달한 자",
 ]);
@@ -341,6 +394,8 @@ export function topSharpness(w: WeaponStats, handicraftLevel: number): SharpColo
 export type DamageResult = {
   /** 1타 기대 대미지 (가정치 기준) */
   hit: number;
+  /** 추천 순위를 매기는 값: hit 에서 속성 몫만 속성 우선도 배로 친 것 (우선도 1 이면 hit 과 같음) */
+  score: number;
   /** 칼날(포격이 아닌) 공격 1타 */
   blade: number;
   /** 포격 1발 (포격이 없는 무기는 0) */
@@ -354,6 +409,8 @@ export type DamageResult = {
   attack: number;
   affinity: number;
   critMul: number;
+  /** 회심이 났을 때 속성 배율 (회심격【속성】, 없으면 1) */
+  elementCritMul: number;
   element: number;
   sharpness: SharpColor | null;
   /** 효과를 반영한 조건 */
@@ -366,7 +423,7 @@ export type DamageResult = {
 /** levels: 게임 스킬 이름표 → 레벨 (시리즈·그룹 스킬은 발동 레벨) */
 export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<string, number>, settings: DamageSettings): DamageResult {
   // 공격력 = 무기 × 배율들(공격·주인의 혼 …) + 더하기들(스킬·힘의 부적·식사) — 수련장 로그에서 소수점까지 일치
-  const m: Mods = { attackMul: 1, attackAdd: (settings.charmAttack ?? 6) + (settings.mealAttack ?? 5), affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0, shellMul: 1 };
+  const m: Mods = { attackMul: 1, attackAdd: (settings.charmAttack ?? 6) + (settings.mealAttack ?? 5), affinity: w.affinity, critMul: 1.25, elementMul: 1, elementAdd: 0, handicraft: 0, shellMul: 1, elementCritMul: 1, sharpLoss: 1, critNoLoss: 0 };
   const ctx: Ctx = { settings, kind: w.kind, element: w.element?.type ?? null, levels };
   const conditions: Condition[] = [];
   const notCounted: string[] = [];
@@ -389,19 +446,25 @@ export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<st
   const affinity = Math.max(-100, Math.min(100, m.affinity));
   const critFactor = affinity >= 0 ? 1 + (affinity / 100) * (m.critMul - 1) : 1 - (-affinity / 100) * 0.25;
   const sharp = settings.sharpness === "auto" ? topSharpness(w, m.handicraft) : MELEE.has(w.kind) ? settings.sharpness : null;
-  const rawSharp = sharp ? RAW_SHARP[sharp] : 1;
-  const elemSharp = sharp ? ELEMENT_SHARP[sharp] : 1;
+  // 예리도가 한 단계 떨어진 채 때리는 비율만큼 아래 색의 보정을 섞는다
+  const drop = sharpDropOf(settings, w.kind) * m.sharpLoss * (1 - m.critNoLoss * (Math.max(0, affinity) / 100));
+  const worn = sharp ? SHARP_COLORS[Math.max(0, SHARP_COLORS.indexOf(sharp) - 1)] : null;
+  const mix = (t: Record<SharpColor, number>) => (sharp ? t[sharp] * (1 - drop) + t[worn!] * drop : 1);
+  const rawSharp = mix(RAW_SHARP);
+  const elemSharp = mix(ELEMENT_SHARP);
   const element = w.element ? w.element.value * m.elementMul + m.elementAdd : 0;
   const efr = attack * rawSharp * critFactor;
-  const efe = element * elemSharp;
+  const efe = element * elemSharp * (1 + (Math.max(0, affinity) / 100) * (m.elementCritMul - 1));
   const motion = settings.motion ?? DEFAULT_MOTION[w.kind];
-  const blade = (efr * motion * settings.rawHitzone) / 10000 + (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
+  const elementHit = (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
+  const blade = (efr * motion * settings.rawHitzone) / 10000 + elementHit;
   // 포격 1발: 공격력 × 모션값만 탄다. 회심·예리도·육질 모두 무관 (수련장 로그: 육질·예리도 배율 1.0,
   // 94발 중 회심 0, 대미지 = 공격적인 방어까지 넣은 공격력 × 모션값). 포술 3 = 1.3배를 기준 1로 둔다
   const share = shellShareOf(settings, w.kind);
   const shell = share > 0 ? (attack * (m.shellMul / SHELL_REF_MUL) * motion) / 100 : 0;
   const hit = (1 - share) * blade + share * shell;
-  return { hit, blade, shell, shellShare: share, efr, efe, attack, affinity, critMul: m.critMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
+  const score = hit + (1 - share) * elementHit * (elementFocusOf(settings, w.kind) - 1);
+  return { hit, score, blade, shell, shellShare: share, efr, efe, attack, affinity, critMul: m.critMul, elementCritMul: m.elementCritMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
 }
 
 export type DamageIndex = {
