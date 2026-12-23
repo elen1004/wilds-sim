@@ -73,7 +73,7 @@ export type Condition =
   | "overcome" | "meal" | "clash" | "burst" | "guts" | "ailment" | "bind" | "coalescence";
 
 export const CONDITIONS: { id: Condition; label: string; uptime: number }[] = [
-  { id: "enraged", label: "몬스터 분노 중", uptime: 0.5 },
+  { id: "enraged", label: "몬스터 분노 중", uptime: 0.75 }, // 0.5 → 0.75 (2026-12-23, 근거는 README "도전자·교격 기본 가동률")
   { id: "fullHealth", label: "체력 가득", uptime: 0.5 },
   { id: "stamina", label: "스태미나 충분", uptime: 0.7 },
   { id: "latent", label: "힘의 해방 발동 중", uptime: 0.4 },
@@ -147,10 +147,15 @@ export const defaultDamageSettings = (): DamageSettings => ({
  * 건랜스 2026-12-18: 포격 반동·가드 깎임으로 체력이 가득인 때가 거의 없어 완전 충전은 짧고, 붉은 체력(앙심)은 길다.
  * 쌍검 2026-12-22: 귀인화가 스태미나를 계속 써서 혼신이 거의 켜지지 않는다 (사용자: 혼신은 최하위. 커뮤니티 쌍검 가이드의 가정도 10%).
  * 쌍검 2026-12-23: 체력을 가득 유지하기 힘들어 완전 충전은 계륵 (사용자 실사용).
+ * 교격 2026-12-23: 30초 동안 켜지고 켜진 동안은 연장되지 않아 가동률 = 30 / (30 + 다시 회피하기까지 초).
+ * 회피가 공격 흐름에 들어 있는 무기는 공통 기본값 0.3(70초마다 한 번)이 너무 낮다. 쌍검 0.75 는 커뮤니티 가이드의 가정, 태도·활·랜스 0.6 은 추정치.
  */
 export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition, number>>>> = {
   gunlance: { fullHealth: 0.15, redHealth: 0.5 },
-  "dual-blades": { stamina: 0.05, fullHealth: 0.1 },
+  "dual-blades": { stamina: 0.05, fullHealth: 0.1, adrenaline: 0.75 },
+  "long-sword": { adrenaline: 0.6 },
+  bow: { adrenaline: 0.6 },
+  lance: { adrenaline: 0.6 },
 };
 
 /**

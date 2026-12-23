@@ -51,6 +51,15 @@ describe("대미지 공식", () => {
     expect(a.shell).toBeCloseTo((a.attack * 30) / 100, 9);
   });
 
+  it("도전자·교격 기본 가동률: 분노 75%, 교격은 회피를 자주 쓰는 무기만 높게 (2026-12-23)", () => {
+    const s = defaultDamageSettings();
+    expect(uptimeOf(s, "enraged", "great-sword")).toBe(0.75);
+    expect(uptimeOf(s, "adrenaline", "dual-blades")).toBe(0.75);
+    for (const kind of ["long-sword", "bow", "lance"] as const) expect(uptimeOf(s, "adrenaline", kind)).toBe(0.6);
+    expect(uptimeOf(s, "adrenaline", "great-sword")).toBe(0.3);
+    expect(uptimeOf({ ...s, uptime: { adrenaline: 0.4 } }, "adrenaline", "lance")).toBe(0.4);
+  });
+
   it("건랜스 기본 가동률: 체력 가득은 짧고 붉은 체력은 길다, 직접 넣은 값이 먼저 (사용자 실전 2026-12-18)", () => {
     const s = defaultDamageSettings();
     expect(uptimeOf(s, "fullHealth", "gunlance")).toBe(0.15);
@@ -352,7 +361,7 @@ describe("무기종 규칙", () => {
     }
   }, 60_000);
 
-  it("쌍검은 혼신 없이 속성·연격·선전호응·전화위복 쪽을 고른다", () => {
+  it("쌍검은 혼신을 일부러 끼우지 않고 속성·연격·선전호응·전화위복 쪽을 고른다", () => {
     const w = ix.weapon.get(wid("아티아 쌍검 (R8)"))!;
     for (const [attack, value] of [[200, 350], [220, 500]]) {
       const weapon = weaponStats(w, { attack, affinity: 5, element: { type: "fire", value } });
@@ -361,16 +370,17 @@ describe("무기종 규칙", () => {
       const hit = find(null);
       const s = summarize(hit.build, ix);
       const lv = (n: string) => s.skills.find((x) => x.skillId === sid(n))?.level ?? 0;
-      expect(lv("혼신")).toBe(0);
-      // 완전 충전은 방어구에 붙어 오는 것만, 장식주로는 끼우지 않음
+      // 혼신·완전 충전은 방어구에 붙어 오는 것만, 장식주로는 끼우지 않음.
+      // 분노 기본 75% (2026-12-23) 부터 선전호응Ⅱ가 유리해 고그마 4부위를 고르고, 고그암α 에 혼신 2 가 붙어 온다
+      expect(ARMOR_PARTS.flatMap((p) => hit.build.armor[p]?.decorations ?? []).flatMap(decoSkills)).not.toContain(sid("혼신"));
       expect(ARMOR_PARTS.flatMap((p) => hit.build.armor[p]?.decorations ?? []).flatMap(decoSkills)).not.toContain(sid("완전 충전"));
       expect(lv("연격")).toBe(5);
-      expect(lv("전화위복")).toBe(3);
+      expect(lv("전화위복")).toBeGreaterThanOrEqual(2);
       expect(lv("불속성 공격 강화")).toBe(3);
-      expect(lv("회심격【속성】")).toBe(3);
-      expect(s.bonuses.find((b) => b.skillId === sid("거극룡의 묵시록"))?.level ?? 0).toBeGreaterThanOrEqual(1);
-      // 속성을 먼저 골라도 대미지 손해는 작다
-      expect(hit.damage!).toBeGreaterThan(find(1).damage! * 0.97);
+      expect(lv("회심격【속성】")).toBeGreaterThanOrEqual(1);
+      expect(s.bonuses.find((b) => b.skillId === sid("거극룡의 묵시록"))?.level ?? 0).toBe(2);
+      // 속성을 먼저 골라도 대미지 손해는 작다 (분노 75% 기본값에서 최대 3.3%, 예전 기본값에서는 3% 안쪽)
+      expect(hit.damage!).toBeGreaterThan(find(1).damage! * 0.96);
     }
   }, 60_000);
 
