@@ -37,11 +37,12 @@ export const DEFAULT_MOTION: Record<WeaponKind, number> = {
 /**
  * 무기종별 "모션값 1당 속성 배율" ×100 (게임 기술 데이터 Σ_StatusAttrRate ÷ Σ모션값, scripts/element-rate.ts, MHWS-in-json 5556cc2).
  * 평균 속성 배율 = 이 값 × 평균 모션값/100. 쌍검처럼 약하게 여러 번 때리는 무기일수록 크다 = 속성이 유리하다.
+ * 랜스만 예외: 단순 합은 2.49 지만 실전 대미지 대부분이 속성 배율 1.2~1.4 인 찌르기라서 (사용자 실측 2026-12-23) 모션값 30 에서 약 1.15 가 되게 올린 추정치.
  * 활·보우건은 아직 못 셈 → 없으면 속성 배율 1.
  */
 export const ELEMENT_PER_MOTION: Partial<Record<WeaponKind, number>> = {
   "great-sword": 1.39, "sword-shield": 3.61, "dual-blades": 5.27, "long-sword": 3.37, hammer: 1.95, "hunting-horn": 2.28,
-  lance: 2.49, gunlance: 3.3, "switch-axe": 2.19, "charge-blade": 2.98, "insect-glaive": 3.82,
+  lance: 3.83, gunlance: 3.3, "switch-axe": 2.19, "charge-blade": 2.98, "insect-glaive": 3.82,
 };
 
 /** 평균 속성 배율. 직접 넣은 값 > 무기종 데이터 × 모션값 > 1 */
@@ -149,15 +150,17 @@ export const defaultDamageSettings = (): DamageSettings => ({
  * 쌍검 2026-12-23: 체력을 가득 유지하기 힘들어 완전 충전은 계륵 (사용자 실사용).
  * 교격 2026-12-23: 30초 동안 켜지고 켜진 동안은 연장되지 않아 가동률 = 30 / (30 + 다시 회피하기까지 초).
  * 회피가 공격 흐름에 들어 있는 무기는 공통 기본값 0.3(70초마다 한 번)이 너무 낮다. 쌍검 0.75 는 커뮤니티 가이드의 가정, 태도·활 0.6 은 추정치.
- * 랜스 2026-12-23: 교격·공격적인 방어(수세) 0.8. 회피 위주 랜스를 실제로 써 본 사용자의 체감("80% 이상")이고, 재 본 값은 아니다.
- * 건랜스 2026-12-23: 공격적인 방어 0.8. 가드할 일이 많아 랜스와 비슷하게 80% 이상 켜진다는 사용자의 체감 (재 본 값 아님).
+ * 랜스·건랜스 2026-12-23: 사용자가 Skill Uptime Tracker 모드로 한 판씩 잰 값(전투 시간 기준)에 맞춤. 그 전의 체감 0.8 을 대신한다.
+ *   랜스 잰 값: 수세 52.8, 교격 43.5, 혼신 56.3, 연격 약 67, 암기소의 힘 65.5 (%). 실수가 거의 없던 판이라 조금 낮춰 잡음.
+ *   건랜스 잰 값: 수세 60.6, 앙심 55.7, 역습 80.0, 연격 약 60, 교격 35.0, 동봉룡의 반역 43.6 (%).
+ *   연격은 첫 타 뒤 단계의 작은 효과를 5타 뒤 효과로 환산해 더한 추정치. 랜스 동봉룡의 반역(36.7)은 다시 잰 뒤 정하기로 해서 뺌.
  */
 export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition, number>>>> = {
-  gunlance: { fullHealth: 0.15, redHealth: 0.5, guard: 0.8 },
+  gunlance: { fullHealth: 0.15, redHealth: 0.55, guard: 0.6, counter: 0.8, burst: 0.6, adrenaline: 0.35, bind: 0.45 },
   "dual-blades": { stamina: 0.05, fullHealth: 0.1, adrenaline: 0.75 },
   "long-sword": { adrenaline: 0.6 },
   bow: { adrenaline: 0.6 },
-  lance: { adrenaline: 0.8, guard: 0.8 },
+  lance: { adrenaline: 0.4, guard: 0.5, stamina: 0.5, burst: 0.65, meal: 0.65 },
 };
 
 /**
