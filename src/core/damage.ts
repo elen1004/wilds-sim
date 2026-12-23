@@ -146,10 +146,11 @@ export const defaultDamageSettings = (): DamageSettings => ({
  * 무기종별 기본 가동률 (사용자 실전 경험). 직접 바꾼 값이 있으면 그게 먼저.
  * 건랜스 2026-12-18: 포격 반동·가드 깎임으로 체력이 가득인 때가 거의 없어 완전 충전은 짧고, 붉은 체력(앙심)은 길다.
  * 쌍검 2026-12-22: 귀인화가 스태미나를 계속 써서 혼신이 거의 켜지지 않는다 (사용자: 혼신은 최하위. 커뮤니티 쌍검 가이드의 가정도 10%).
+ * 쌍검 2026-12-23: 체력을 가득 유지하기 힘들어 완전 충전은 계륵 (사용자 실사용).
  */
 export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition, number>>>> = {
   gunlance: { fullHealth: 0.15, redHealth: 0.5 },
-  "dual-blades": { stamina: 0.05 },
+  "dual-blades": { stamina: 0.05, fullHealth: 0.1 },
 };
 
 /**
