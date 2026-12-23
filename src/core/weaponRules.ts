@@ -21,6 +21,8 @@ const SHARP_WEAPONS: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
 export type WeaponRule = {
   /** 탐색할 때 자동으로 넣는 스킬과 최소 레벨 */
   required: { name: string; level: number }[];
+  /** 대미지 추천에서 이 중 하나는 꼭 들어가는 스킬 (원하는 스킬에 이 중 하나를 직접 골랐으면 그걸 따름) */
+  oneOf: { name: string; level: number }[];
   /** 이 무기에서는 아무 효과가 없는 스킬 */
   useless: string[];
   /** 장식주끼리 원하는 스킬이 같으면 덤으로 붙어 있길 바라는 스킬 */
@@ -38,10 +40,23 @@ const REQUIRED: Partial<Record<WeaponKind, { name: string; level: number }[]>> =
   ],
 };
 
+/**
+ * 무기종별 "이 중 하나는 꼭" 스킬. 쌍검 (사용자 실전 경험 2026-12-23): 흰 예리도가 너무 빨리 닳아서 예리도 유지 스킬이 하나는 있어야 함
+ * (고마 아티아 쌍검의 흰 예리도는 데이터로 10~20 뿐).
+ */
+const ONE_OF: Partial<Record<WeaponKind, { name: string; level: number }[]>> = {
+  "dual-blades": [
+    { name: "명검", level: 3 },
+    { name: "달인의 재주", level: 1 },
+    { name: "칼날 연마", level: 3 },
+  ],
+};
+
 export function weaponRule(kind: WeaponKind | null | undefined): WeaponRule {
-  if (!kind) return { required: [], useless: [], preferred: [] };
+  if (!kind) return { required: [], oneOf: [], useless: [], preferred: [] };
   return {
     required: REQUIRED[kind] ?? [],
+    oneOf: ONE_OF[kind] ?? [],
     useless: GUARD_WEAPONS.has(kind) ? [] : GUARD_SKILLS,
     preferred: SHARP_WEAPONS.has(kind) ? ["명검", "장인"] : [],
   };

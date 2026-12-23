@@ -155,8 +155,9 @@ export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition,
 /**
  * 무기종별 "예리도가 한 단계 떨어진 채 때리는 비율" (예리도 유지 스킬이 없을 때, 가정치). 설정 sharpDrop 이 먼저.
  * 쌍검은 타수가 많아 예리도가 빨리 닳는다 → 칼날 연마·명검·달인의 재주에 값어치를 준다 (사용자 2026-12-22).
+ * 처음엔 0.4 였는데 실제로 써 보니 흰 예리도가 훨씬 빨리 닳아 0.7 로 올림 (사용자 2026-12-23).
  */
-export const WEAPON_SHARP_DROP: Partial<Record<WeaponKind, number>> = { "dual-blades": 0.4 };
+export const WEAPON_SHARP_DROP: Partial<Record<WeaponKind, number>> = { "dual-blades": 0.7 };
 
 export function sharpDropOf(settings: DamageSettings, kind: WeaponKind): number {
   if (!MELEE.has(kind) || settings.sharpness !== "auto") return 0;
