@@ -58,19 +58,22 @@ describe("대미지 공식", () => {
     expect(uptimeOf(s, "adrenaline", "dual-blades")).toBe(0.75);
     for (const kind of ["long-sword", "bow"] as const) expect(uptimeOf(s, "adrenaline", kind)).toBe(0.6);
     // 랜스는 교격·공격적인 방어 모두 80%, 건랜스는 공격적인 방어만 80% (사용자 실사용 체감), 다른 가드 무기는 그대로 20%
-    expect(uptimeOf(s, "adrenaline", "lance")).toBe(0.8);
-    expect(uptimeOf(s, "guard", "lance")).toBe(0.8);
-    expect(uptimeOf(s, "guard", "gunlance")).toBe(0.8);
-    expect(uptimeOf(s, "adrenaline", "gunlance")).toBe(0.3);
+    expect(uptimeOf(s, "adrenaline", "lance")).toBe(0.4);
+    expect(uptimeOf(s, "guard", "lance")).toBe(0.5);
+    expect(uptimeOf(s, "guard", "gunlance")).toBe(0.6);
+    // 사용자가 잰 값에 맞춘 나머지 기본값 (2026-12-23)
+    expect((["stamina", "burst", "meal", "enraged"] as const).map((c) => uptimeOf(s, c, "lance"))).toEqual([0.5, 0.65, 0.65, 0.75]);
+    expect((["counter", "burst", "bind", "enraged"] as const).map((c) => uptimeOf(s, c, "gunlance"))).toEqual([0.8, 0.6, 0.45, 0.75]);
+    expect(uptimeOf(s, "adrenaline", "gunlance")).toBe(0.35);
     expect(uptimeOf(s, "guard", "charge-blade")).toBe(0.2);
     expect(uptimeOf(s, "adrenaline", "great-sword")).toBe(0.3);
-    expect(uptimeOf({ ...s, uptime: { adrenaline: 0.4 } }, "adrenaline", "lance")).toBe(0.4);
+    expect(uptimeOf({ ...s, uptime: { adrenaline: 0.7 } }, "adrenaline", "lance")).toBe(0.7);
   });
 
   it("건랜스 기본 가동률: 체력 가득은 짧고 붉은 체력은 길다, 직접 넣은 값이 먼저 (사용자 실전 2026-12-18)", () => {
     const s = defaultDamageSettings();
     expect(uptimeOf(s, "fullHealth", "gunlance")).toBe(0.15);
-    expect(uptimeOf(s, "redHealth", "gunlance")).toBe(0.5);
+    expect(uptimeOf(s, "redHealth", "gunlance")).toBe(0.55);
     expect(uptimeOf(s, "fullHealth", "lance")).toBe(0.5);
     expect(uptimeOf({ ...s, uptime: { fullHealth: 0.8 } }, "fullHealth", "gunlance")).toBe(0.8);
   });
@@ -133,7 +136,7 @@ describe("대미지 공식", () => {
     const r = damageFromLevels(di, lance, new Map(), stab);
     expect(r.hit).toBeCloseTo(220 * 1.32 * 0.26 * 0.8 + 44 * 1.15 * 1.2 * 0.3, 6);
     // 비우면: 랜스 2.49 × 모션값 26/100
-    expect(elementRateOf({ ...stab, elementRate: null }, "lance")).toBeCloseTo(2.49 * 0.26, 9);
+    expect(elementRateOf({ ...stab, elementRate: null }, "lance")).toBeCloseTo(3.83 * 0.26, 9);
     // 예전 저장값(필드 없음)도 데이터 평균, 활·보우건은 데이터가 없어 1
     const { elementRate: _, ...old } = defaultDamageSettings();
     expect(elementRateOf(old, "great-sword")).toBeCloseTo(1.39 * 0.9, 9);
@@ -484,7 +487,8 @@ describe("무기종 규칙", () => {
     const d = best(DEFAULT_SHELL_SHARE.gunlance!);
     // 포격 비중과 상관없이 회심만 올리는 스킬은 쳐주지 않는다. 귀마개 2 등에 딸려 오는 방어구 스킬은 있을 수 있어 장식주로 끼웠는지를 본다
     for (const b of decos) for (const id of b) expect(AFFINITY_SKILLS).not.toContain(ix.skill.get(id)!.name.ko);
-    for (const n of ["슈퍼회심", "간파", "약점 특효", "혼신"]) expect(d(n)).toBe(0);
+    // 약점 특효는 가동률을 잰 값으로 바꾼 뒤(2026-12-23) 고른 방어구에 2 가 붙어 와서 뺌. 장식주로 안 끼우는지는 위에서 본다
+    for (const n of ["슈퍼회심", "간파", "혼신"]) expect(d(n)).toBe(0);
     expect(d("역습")).toBe(3);
     expect(d("귀마개")).toBeGreaterThanOrEqual(2); // 건랜스 필수 (사용자 실전 경험 2026-12-18)
     // 남은 방어구 빈 슬롯은 연찬주 → 지속주로 채움 (최대 레벨까지)
