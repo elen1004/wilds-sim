@@ -4,7 +4,7 @@
 import type { OwnedTalisman } from "../data/talismans.ts";
 import { ARMOR_PARTS } from "../data/schema.ts";
 import type { SearchInput, Solver } from "./search.ts";
-import { damageRelevantSkills, resistRelevantSkills, scoreOf, search } from "./search.ts";
+import { damageRelevantSkills, resistRelevantSkills, scoreOf, search, settleRules } from "./search.ts";
 import { slotsCover } from "./talismanPool.ts";
 
 // ---------------- 정리 ----------------
@@ -99,7 +99,8 @@ export type Ranking = {
 };
 
 /** 목표 빌드에서 보유 호석 하나하나를 꽂았을 때의 결과로 순위. onProgress(끝낸 수, 전체) */
-export function rankTalismans(input: SearchInput, solve: Solver, onProgress?: (done: number, total: number) => void): Ranking {
+export function rankTalismans(given: SearchInput, solve: Solver, onProgress?: (done: number, total: number) => void): Ranking {
+  const input = settleRules(given, solve);
   if (input.damage) return rankByDamage(input, solve, onProgress);
   const relevant = new Set([...input.required.map((r) => r.skillId), ...resistRelevantSkills(input)]);
   const keyOf = (t: OwnedTalisman) =>
@@ -228,7 +229,9 @@ export type Verdict = {
 };
 
 /** 새 호석 하나를 목표 빌드에 넣었을 때, 지금 가진 호석(과 제작 호석)의 최선과 비교 */
-export function judgeTalisman(input: SearchInput, talisman: OwnedTalisman, solve: Solver): Verdict {
+export function judgeTalisman(given: SearchInput, talisman: OwnedTalisman, solve: Solver): Verdict {
+  const { yielding } = settleRules({ ...given, talismans: [...given.talismans, talisman] }, solve);
+  const input: SearchInput = { ...given, yielding };
   const current = outcomeOf(input, solve);
   const withNew = outcomeOf({ ...input, talismans: [talisman], includeCrafted: false }, solve);
   const c = compareOutcome(withNew, current);

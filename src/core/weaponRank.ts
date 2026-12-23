@@ -226,7 +226,7 @@ export function rankWeapons(
       tick();
       continue;
     }
-    let hit = pool.size ? (search(searchInput(c, { onlyArmor: [...pool] }, best, 2), solve).hits[0] ?? null) : null;
+    let hit = pool.size ? (search(searchInput(c, { onlyArmor: [...pool], yielding: "keep" }, best, 2), solve).hits[0] ?? null) : null;
     let estimated = !!hit;
     if (!hit) {
       // 이 방어구로는 원하는 스킬을 못 맞춤 → 전체 방어구로

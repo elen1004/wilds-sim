@@ -18,9 +18,12 @@ const SHARP_WEAPONS: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
   "lance", "gunlance", "switch-axe", "charge-blade", "insect-glaive",
 ]);
 
+/** yields: 슬롯이 모자라 다른 조건과 함께 못 넣으면 이 스킬은 빼고 찾는다 */
+export type RequiredSkill = { name: string; level: number; yields?: boolean };
+
 export type WeaponRule = {
   /** 탐색할 때 자동으로 넣는 스킬과 최소 레벨 */
-  required: { name: string; level: number }[];
+  required: RequiredSkill[];
   /** 대미지 추천에서 이 중 하나는 꼭 들어가는 스킬 (원하는 스킬에 이 중 하나를 직접 골랐으면 그걸 따름) */
   oneOf: { name: string; level: number }[];
   /** 이 무기에서는 아무 효과가 없는 스킬 */
@@ -29,15 +32,23 @@ export type WeaponRule = {
   preferred: string[];
 };
 
+/**
+ * 랜스·건랜스는 공격적인 방어(수세)가 필수 (사용자 2026-12-23. 레벨은 말하지 않아 쓰고 있는 세팅의 3 으로 읽음).
+ * 슬롯이 적은 무기(특히 포술·포탄 장전도 필요한 건랜스)에서는 셋을 함께 못 넣을 수 있어 양보한다.
+ */
+const OFFENSIVE_GUARD: RequiredSkill = { name: "공격적인 방어", level: 3, yields: true };
+
 /** 무기종별 꼭 필요한 스킬 (사용자 규칙 2026-12-18: 나머지 무기는 꼭 필요한 스킬 없음). 다른 무기도 여기에 더하면 된다 */
-const REQUIRED: Partial<Record<WeaponKind, { name: string; level: number }[]>> = {
+const REQUIRED: Partial<Record<WeaponKind, RequiredSkill[]>> = {
   "great-sword": [{ name: "집중", level: 3 }],
   hammer: [{ name: "집중", level: 3 }],
   gunlance: [
     { name: "포술", level: 3 },
     { name: "포탄 장전", level: 2 },
     { name: "귀마개", level: 2 }, // 사용자 실전 경험 2026-12-18
+    OFFENSIVE_GUARD,
   ],
+  lance: [OFFENSIVE_GUARD],
 };
 
 /**

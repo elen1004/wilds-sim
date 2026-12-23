@@ -148,14 +148,15 @@ export const defaultDamageSettings = (): DamageSettings => ({
  * 쌍검 2026-12-22: 귀인화가 스태미나를 계속 써서 혼신이 거의 켜지지 않는다 (사용자: 혼신은 최하위. 커뮤니티 쌍검 가이드의 가정도 10%).
  * 쌍검 2026-12-23: 체력을 가득 유지하기 힘들어 완전 충전은 계륵 (사용자 실사용).
  * 교격 2026-12-23: 30초 동안 켜지고 켜진 동안은 연장되지 않아 가동률 = 30 / (30 + 다시 회피하기까지 초).
- * 회피가 공격 흐름에 들어 있는 무기는 공통 기본값 0.3(70초마다 한 번)이 너무 낮다. 쌍검 0.75 는 커뮤니티 가이드의 가정, 태도·활·랜스 0.6 은 추정치.
+ * 회피가 공격 흐름에 들어 있는 무기는 공통 기본값 0.3(70초마다 한 번)이 너무 낮다. 쌍검 0.75 는 커뮤니티 가이드의 가정, 태도·활 0.6 은 추정치.
+ * 랜스 2026-12-23: 교격·공격적인 방어(수세) 0.8. 회피 위주 랜스를 실제로 써 본 사용자의 체감("80% 이상")이고, 재 본 값은 아니다.
  */
 export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition, number>>>> = {
   gunlance: { fullHealth: 0.15, redHealth: 0.5 },
   "dual-blades": { stamina: 0.05, fullHealth: 0.1, adrenaline: 0.75 },
   "long-sword": { adrenaline: 0.6 },
   bow: { adrenaline: 0.6 },
-  lance: { adrenaline: 0.6 },
+  lance: { adrenaline: 0.8, guard: 0.8 },
 };
 
 /**
