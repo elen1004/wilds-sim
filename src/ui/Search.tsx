@@ -130,6 +130,8 @@ export function Search({ ix, profile, goBuilder }: Props) {
   });
   const builderKind = effective.weaponId !== null ? (ix.weapon.get(effective.weaponId)?.kind ?? null) : null;
   const rankKind: WeaponKind = settings.rankKind ?? builderKind ?? "great-sword";
+  /** "이 중 하나는 꼭" 규칙이 걸리는 무기종 (대미지 목표에서만) */
+  const oneOfKind = weaponsMode ? rankKind : damageMode ? builderKind : null;
   const canSearch = weaponsMode ? true : damageMode ? damageReady : resistMode ? elements.length > 0 : settings.required.length > 0;
 
   const run = async (kind: "search" | "extra" | "tradeoff" | "weapons") => {
@@ -231,6 +233,13 @@ export function Search({ ix, profile, goBuilder }: Props) {
         {weaponRule(builderKind).required.length > 0 && (
           <p className="note">
             {WEAPON_KIND_LABEL[builderKind!]}은 {weaponRule(builderKind).required.map((r) => `${r.name} ${r.level}`).join(" · ")}을(를) 자동으로 넣고 찾아요.
+          </p>
+        )}
+
+        {oneOfKind && weaponRule(oneOfKind).oneOf.length > 0 && (
+          <p className="note">
+            {WEAPON_KIND_LABEL[oneOfKind]}은 예리도가 빨리 닳아서{" "}
+            {weaponRule(oneOfKind).oneOf.map((r) => `${r.name} ${r.level}`).join(" · ")} 중 하나는 꼭 넣고 찾아요. 하나를 원하는 스킬에 직접 고르면 그걸 따라요.
           </p>
         )}
 

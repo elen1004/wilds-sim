@@ -153,6 +153,8 @@ type ModelOptions = {
   levelWeights?: Map<number, number[]>;
   /** 내성: needs 순번 → 레벨 1, 2, … 에 오를 때 늘어나는 내성 합. objective 면 최대화, min 이면 하한 */
   resist?: { gains: Map<number, number[]>; objective: boolean; min?: number };
+  /** 이 중 하나는 레벨 level 이상 (index = 조건 줄 순번) */
+  oneOf?: { index: number; level: number }[];
 };
 
 export type VirtualTalisman = { skills: SkillLevel[]; slots: { kind: SlotKind; size: number }[]; strength: number };
@@ -375,6 +377,13 @@ function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}):
     if (!n.bonus && weights.length) rows.push(`lv${i}: ${weights.map((_, k) => `+ 1 y${i}_${k + 1}`).join(" ")} ${negBody} <= ${haves[i]}`);
   }
 
+  // 이 중 하나는 꼭: one<i> = 조건 줄 i 의 스킬이 그 레벨 이상이면 1 → 합이 1 이상
+  const oneVars = (opts.oneOf ?? []).map(({ index, level }) => {
+    rows.push(`one_lv${index}: + ${level} one${index} ${negate(needBodies[index] ?? "")} <= ${haves[index]}`);
+    return `one${index}`;
+  });
+  if (oneVars.length) rows.push(`one_of: ${oneVars.map((v) => `+ 1 ${v}`).join(" ")} >= 1`);
+
   // 슬롯 배치: u_<종류><슬롯크기k><장식주크기j> = 크기 k 슬롯에 넣은 크기 j 장식주 수 (j ≤ k)
   const usage: string[] = [];
   const usageObj: string[] = [];
@@ -409,7 +418,7 @@ function buildModel(input: SearchInput, needs: Need[], opts: ModelOptions = {}):
   const objective =
     (objectiveNeed !== undefined ? needBodies[objectiveNeed] : obj.filter(Boolean).join(" ")) || `0 ${allArmor[0].name}`;
 
-  const binaries = [...allArmor.map((c) => c.name), ...talismans.map((c) => c.name), ...levelVars];
+  const binaries = [...allArmor.map((c) => c.name), ...talismans.map((c) => c.name), ...levelVars, ...oneVars];
   const generals = [...decorations.map((d) => `d${d.id}`), ...usage];
   const lp = (cuts: string[]) =>
     [
@@ -720,12 +729,26 @@ export function damageRelevantSkills(input: SearchInput): number[] {
   return withResist(input, damageNeeds(input).needs, false).needs.map((n) => n.skillId);
 }
 
+/** 무기종 규칙의 "이 중 하나는 꼭" 스킬을 조건 줄로. 사용자가 이 중 하나를 직접 골랐거나 계산에 의미가 없으면(예리도 소모 0%) 빈 목록 */
+function oneOfNeeds(input: SearchInput, needs: Need[]): NonNullable<ModelOptions["oneOf"]> {
+  const rule = weaponRule(weaponKindOf(input)).oneOf.map((r) => ({ id: skillIdsByName(input.ix, [r.name])[0], level: r.level }));
+  if (rule.some((r) => input.required.some((x) => x.skillId === r.id && x.level > 0))) return [];
+  return rule.map((r) => ({ index: needs.findIndex((n) => n.skillId === r.id), level: r.level })).filter((r) => r.index >= 0);
+}
+
 function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
+  const out = searchDamageWith(input, solve, true);
+  // 무기 슬롯이 모자라는 등으로 "이 중 하나는 꼭"을 못 맞추면 그 규칙 없이 (사용자가 고른 조건이 먼저)
+  return out.status === "ok" ? out : searchDamageWith(input, solve, false);
+}
+
+function searchDamageWith(input: SearchInput, solve: Solver, useOneOf: boolean): SearchOutput {
   const started = Date.now();
   const stats: SearchStats = { armor: 0, talismans: 0, decorations: 0, solves: 0, ms: 0 };
   const dn = damageNeeds(input);
   const initial = dn.initial;
   const { needs, resist } = withResist(input, dn.needs, false);
+  const oneOf = useOneOf ? oneOfNeeds(input, needs) : [];
 
   let ref = input.damage!.start ? skillLevelsOf(input, input.damage!.start) : initial;
   let best: SearchHit | null = null;
@@ -733,7 +756,7 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
   const seen = new Set<string>();
   for (let iter = 0; iter < (input.damage!.iterations ?? 5); iter++) {
     const weights = levelWeights(input, needs, ref);
-    const model = buildModel(input, needs, { levelWeights: weights, resist });
+    const model = buildModel(input, needs, { levelWeights: weights, resist, oneOf });
     if (!model) break;
     countModel(stats, model);
     const result = solve(model.lp([]), { gap: DAMAGE_GAP });
@@ -757,7 +780,7 @@ function searchDamage(input: SearchInput, solve: Solver): SearchOutput {
   const limit = input.limit ?? 5;
   const hits: SearchHit[] = [best];
   if (limit > 1) {
-    const model = buildModel(input, needs, { levelWeights: bestWeights!, resist })!;
+    const model = buildModel(input, needs, { levelWeights: bestWeights!, resist, oneOf })!;
     const armorKey = (h: SearchHit) => ARMOR_PARTS.map((p) => h.build.armor[p]?.pieceId).join();
     for (const h of collect(input, model, limit, solve, stats, DAMAGE_GAP)) {
       setDamage(input, h);

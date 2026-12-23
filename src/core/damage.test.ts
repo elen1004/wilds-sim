@@ -181,8 +181,8 @@ describe("대미지 공식", () => {
     const fire: WeaponStats = { ...plain, kind: "dual-blades", element: { type: "fire", value: 30 } };
     const r = damageFromLevels(di, fire, levels({ "불속성 공격 강화": 3, "물속성 공격 강화": 3 }), exact);
     expect(r.element).toBeCloseTo(30 * 1.2 + 6, 6);
-    // 쌍검 기본: 40% 는 예리도가 한 단계(하양 → 파랑) 떨어진 채 때림
-    expect(r.efe).toBeCloseTo((30 * 1.2 + 6) * (1.15 * 0.6 + 1.0625 * 0.4), 6);
+    // 쌍검 기본: 70% 는 예리도가 한 단계(하양 → 파랑) 떨어진 채 때림
+    expect(r.efe).toBeCloseTo((30 * 1.2 + 6) * (1.15 * 0.3 + 1.0625 * 0.7), 6);
     // 예리도 노랑까지, 장인 [4, 1]: 장인 4 까지 노랑, 5 에서 초록
     const bone: WeaponStats = { ...plain, sharpness: { red: 50, orange: 80, yellow: 70, green: 0, blue: 0, white: 0, purple: 0 }, handicraft: [4, 1] };
     expect(topSharpness(bone, 4)).toBe("yellow");
@@ -370,6 +370,26 @@ describe("무기종 규칙", () => {
       // 속성을 먼저 골라도 대미지 손해는 작다
       expect(hit.damage!).toBeGreaterThan(find(1).damage! * 0.97);
     }
+  }, 60_000);
+
+  it("쌍검 대미지 탐색은 명검 3·달인의 재주 1·칼날 연마 3 중 하나를 꼭 넣고, 직접 고르거나 못 맞추면 규칙을 푼다", () => {
+    const w = ix.weapon.get(wid("아티아 쌍검 (R8)"))!;
+    const weapon = weaponStats(w, { attack: 220, affinity: 5, element: { type: "dragon", value: 400 } });
+    const run = (required: SearchInput["required"], limit = 1) =>
+      search({ ix, weaponId: w.id, talismans: [], transcended: [], required, damage: { weapon, settings: defaultDamageSettings() }, limit }, solve).hits.map((h) => {
+        const s = summarize(h.build, ix).skills;
+        return (n: string) => s.find((x) => x.skillId === sid(n))?.level ?? 0;
+      });
+    const kept = (lv: (n: string) => number) => lv("명검") >= 3 || lv("달인의 재주") >= 1 || lv("칼날 연마") >= 3;
+    const hits = run([], 3);
+    expect(hits.length).toBe(3);
+    for (const lv of hits) expect(kept(lv)).toBe(true);
+    // 직접 고른 레벨을 따름
+    expect(run([{ skillId: sid("칼날 연마"), level: 1 }])[0]("칼날 연마")).toBeGreaterThanOrEqual(1);
+    // 무기 슬롯이 없어서 못 맞추는 무기는 규칙 없이라도 결과를 냄
+    const bare = data.weapons.find((x) => x.kind === "dual-blades" && x.slots.length <= 1 && (x.slots[0] ?? 0) <= 1 && !x.skills.some((k) => ["명검", "달인의 재주", "칼날 연마"].map(sid).includes(k.skillId)))!;
+    const out = search({ ix, weaponId: bare.id, talismans: [], transcended: [], required: [], damage: { weapon: weaponStats(bare), settings: defaultDamageSettings() }, limit: 1 }, solve);
+    expect(out.status).toBe("ok");
   }, 60_000);
 
   it("대검·해머는 집중 3 을 자동으로 넣는다", () => {
