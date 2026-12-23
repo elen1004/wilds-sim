@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { joinPlans, makeRunPlan, WEAPON_TYPE_SCREEN } from "./equip-plan.ts";
+import { decoRowYs, joinPlans, makeRunPlan, WEAPON_TYPE_SCREEN } from "./equip-plan.ts";
 import { nextBox } from "./equip-guide.ts";
 import type { RunInfo } from "./equip-guide.ts";
 
@@ -31,8 +31,15 @@ describe("실행 계획", () => {
 
   it("장식주 목록은 12줄 한 페이지, 빼 오기는 손으로", () => {
     expect(plan.steps.find((s) => s.note === "목록 3페이지")?.target).toBe(3);
-    expect(plan.steps.find((s) => s.note === "목록 1번째 줄 연찬주【1】")?.ys).toEqual([248, 283, 317]); // 예상 줄 → 아래 → 두 줄 아래 (위는 없음)
+    expect(plan.steps.find((s) => s.note === "목록 1번째 줄 연찬주【1】")?.ys).toEqual([258, 246, 270, 282, 294]); // 줄 가운데부터 위아래로 촘촘히, 목록 밖은 없음
     expect(plan.steps.some((s) => s.do === "hand" && String(s.note).includes("빼 오기"))).toBe(true);
+  });
+
+  it("장식주 목록 줄마다 첫 후보가 그 줄에 닿음 (2026-12-23 5120×2160 기록: 10번째 줄에서 멈춤)", () => {
+    // 그날 마우스 y → 화면에서 고른 줄: 558 → 11번째, 524 → 9번째, 593 → 12번째, 490 → 8번째, 455 → 7번째, 386 → 5번째
+    const rowAt = (y: number) => Math.floor((y - 242.5) / 31.5);
+    expect([558, 524, 593, 490, 455, 386].map(rowAt)).toEqual([10, 8, 11, 7, 6, 4]);
+    for (let row = 0; row < 12; row++) expect(rowAt(decoRowYs(row)[0])).toBe(row);
   });
 
   it("마이 세트 등록·저장 단계가 들어감", () => {
