@@ -362,6 +362,8 @@ describe("무기종 규칙", () => {
       const s = summarize(hit.build, ix);
       const lv = (n: string) => s.skills.find((x) => x.skillId === sid(n))?.level ?? 0;
       expect(lv("혼신")).toBe(0);
+      // 완전 충전은 방어구에 붙어 오는 것만, 장식주로는 끼우지 않음
+      expect(ARMOR_PARTS.flatMap((p) => hit.build.armor[p]?.decorations ?? []).flatMap(decoSkills)).not.toContain(sid("완전 충전"));
       expect(lv("연격")).toBe(5);
       expect(lv("전화위복")).toBe(3);
       expect(lv("불속성 공격 강화")).toBe(3);
