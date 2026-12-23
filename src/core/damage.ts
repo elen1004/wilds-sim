@@ -15,7 +15,7 @@
 import type { Sharpness, SkillLevel, Weapon, WeaponKind } from "../data/schema.ts";
 import type { BuildSummary, GameIndex } from "./build.ts";
 import type { ElementType } from "./profile.ts";
-import { GUARD_WEAPONS } from "./weaponRules.ts";
+import { AFFINITY_IGNORED, GUARD_WEAPONS } from "./weaponRules.ts";
 
 // ---------------- 설정 ----------------
 
@@ -403,7 +403,8 @@ export function topSharpness(w: WeaponStats, handicraftLevel: number): SharpColo
 export type DamageResult = {
   /** 1타 기대 대미지 (가정치 기준) */
   hit: number;
-  /** 추천 순위를 매기는 값: hit 에서 속성 몫만 속성 우선도 배로 친 것 (우선도 1 이면 hit 과 같음) */
+  /** 추천 순위를 매기는 값: hit 에서 속성 몫만 속성 우선도 배로 친 것 (우선도 1 이면 hit 과 같음).
+   *  회심을 쳐주지 않는 무기(AFFINITY_IGNORED, 건랜스)는 스킬로 오른 회심률·회심 배율을 빼고 계산 */
   score: number;
   /** 칼날(포격이 아닌) 공격 1타 */
   blade: number;
@@ -452,27 +453,32 @@ export function damageFromLevels(di: DamageIndex, w: WeaponStats, levels: Map<st
     e.apply(m, values, u, ctx);
   }
   const attack = w.attack * m.attackMul + m.attackAdd;
-  const affinity = Math.max(-100, Math.min(100, m.affinity));
-  const critFactor = affinity >= 0 ? 1 + (affinity / 100) * (m.critMul - 1) : 1 - (-affinity / 100) * 0.25;
+  const clampAffinity = (a: number) => Math.max(-100, Math.min(100, a));
+  const affinity = clampAffinity(m.affinity);
   const sharp = settings.sharpness === "auto" ? topSharpness(w, m.handicraft) : MELEE.has(w.kind) ? settings.sharpness : null;
-  // 예리도가 한 단계 떨어진 채 때리는 비율만큼 아래 색의 보정을 섞는다
-  const drop = sharpDropOf(settings, w.kind) * m.sharpLoss * (1 - m.critNoLoss * (Math.max(0, affinity) / 100));
   const worn = sharp ? SHARP_COLORS[Math.max(0, SHARP_COLORS.indexOf(sharp) - 1)] : null;
-  const mix = (t: Record<SharpColor, number>) => (sharp ? t[sharp] * (1 - drop) + t[worn!] * drop : 1);
-  const rawSharp = mix(RAW_SHARP);
-  const elemSharp = mix(ELEMENT_SHARP);
   const element = w.element ? w.element.value * m.elementMul + m.elementAdd : 0;
-  const efr = attack * rawSharp * critFactor;
-  const efe = element * elemSharp * (1 + (Math.max(0, affinity) / 100) * (m.elementCritMul - 1));
   const motion = settings.motion ?? DEFAULT_MOTION[w.kind];
-  const elementHit = (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
-  const blade = (efr * motion * settings.rawHitzone) / 10000 + elementHit;
+  /** 칼날 1타. 회심률·회심 배율만 바꿔 가며 계산할 수 있게 따로 둔다 */
+  const bladeWith = (aff: number, critMul: number, elementCritMul: number) => {
+    const critFactor = aff >= 0 ? 1 + (aff / 100) * (critMul - 1) : 1 - (-aff / 100) * 0.25;
+    // 예리도가 한 단계 떨어진 채 때리는 비율만큼 아래 색의 보정을 섞는다
+    const drop = sharpDropOf(settings, w.kind) * m.sharpLoss * (1 - m.critNoLoss * (Math.max(0, aff) / 100));
+    const mix = (t: Record<SharpColor, number>) => (sharp ? t[sharp] * (1 - drop) + t[worn!] * drop : 1);
+    const efr = attack * mix(RAW_SHARP) * critFactor;
+    const efe = element * mix(ELEMENT_SHARP) * (1 + (Math.max(0, aff) / 100) * (elementCritMul - 1));
+    const elementHit = (efe * elementRateOf(settings, w.kind) * settings.elementHitzone) / 100;
+    return { efr, efe, elementHit, blade: (efr * motion * settings.rawHitzone) / 10000 + elementHit };
+  };
+  const { efr, efe, elementHit, blade } = bladeWith(affinity, m.critMul, m.elementCritMul);
   // 포격 1발: 공격력 × 모션값만 탄다. 회심·예리도·육질 모두 무관 (수련장 로그: 육질·예리도 배율 1.0,
   // 94발 중 회심 0, 대미지 = 공격적인 방어까지 넣은 공격력 × 모션값). 포술 3 = 1.3배를 기준 1로 둔다
   const share = shellShareOf(settings, w.kind);
   const shell = share > 0 ? (attack * (m.shellMul / SHELL_REF_MUL) * motion) / 100 : 0;
   const hit = (1 - share) * blade + share * shell;
-  const score = hit + (1 - share) * elementHit * (elementFocusOf(settings, w.kind) - 1);
+  // 순위 값: 회심을 쳐주지 않는 무기는 무기 자체 회심률만 남긴다
+  const ranked = AFFINITY_IGNORED.has(w.kind) ? bladeWith(clampAffinity(w.affinity), 1.25, 1) : { blade, elementHit };
+  const score = (1 - share) * (ranked.blade + ranked.elementHit * (elementFocusOf(settings, w.kind) - 1)) + share * shell;
   return { hit, score, blade, shell, shellShare: share, efr, efe, attack, affinity, critMul: m.critMul, elementCritMul: m.elementCritMul, element, sharpness: sharp, conditions, notCounted, melee: MELEE.has(w.kind) };
 }
 
