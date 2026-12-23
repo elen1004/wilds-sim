@@ -150,9 +150,10 @@ export const defaultDamageSettings = (): DamageSettings => ({
  * 교격 2026-12-23: 30초 동안 켜지고 켜진 동안은 연장되지 않아 가동률 = 30 / (30 + 다시 회피하기까지 초).
  * 회피가 공격 흐름에 들어 있는 무기는 공통 기본값 0.3(70초마다 한 번)이 너무 낮다. 쌍검 0.75 는 커뮤니티 가이드의 가정, 태도·활 0.6 은 추정치.
  * 랜스 2026-12-23: 교격·공격적인 방어(수세) 0.8. 회피 위주 랜스를 실제로 써 본 사용자의 체감("80% 이상")이고, 재 본 값은 아니다.
+ * 건랜스 2026-12-23: 공격적인 방어 0.8. 가드할 일이 많아 랜스와 비슷하게 80% 이상 켜진다는 사용자의 체감 (재 본 값 아님).
  */
 export const WEAPON_UPTIME: Partial<Record<WeaponKind, Partial<Record<Condition, number>>>> = {
-  gunlance: { fullHealth: 0.15, redHealth: 0.5 },
+  gunlance: { fullHealth: 0.15, redHealth: 0.5, guard: 0.8 },
   "dual-blades": { stamina: 0.05, fullHealth: 0.1, adrenaline: 0.75 },
   "long-sword": { adrenaline: 0.6 },
   bow: { adrenaline: 0.6 },

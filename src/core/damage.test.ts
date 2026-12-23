@@ -56,10 +56,12 @@ describe("대미지 공식", () => {
     expect(uptimeOf(s, "enraged", "great-sword")).toBe(0.75);
     expect(uptimeOf(s, "adrenaline", "dual-blades")).toBe(0.75);
     for (const kind of ["long-sword", "bow"] as const) expect(uptimeOf(s, "adrenaline", kind)).toBe(0.6);
-    // 랜스는 교격·공격적인 방어 모두 80% (사용자 실사용 체감), 다른 가드 무기는 그대로 20%
+    // 랜스는 교격·공격적인 방어 모두 80%, 건랜스는 공격적인 방어만 80% (사용자 실사용 체감), 다른 가드 무기는 그대로 20%
     expect(uptimeOf(s, "adrenaline", "lance")).toBe(0.8);
     expect(uptimeOf(s, "guard", "lance")).toBe(0.8);
-    expect(uptimeOf(s, "guard", "gunlance")).toBe(0.2);
+    expect(uptimeOf(s, "guard", "gunlance")).toBe(0.8);
+    expect(uptimeOf(s, "adrenaline", "gunlance")).toBe(0.3);
+    expect(uptimeOf(s, "guard", "charge-blade")).toBe(0.2);
     expect(uptimeOf(s, "adrenaline", "great-sword")).toBe(0.3);
     expect(uptimeOf({ ...s, uptime: { adrenaline: 0.4 } }, "adrenaline", "lance")).toBe(0.4);
   });
@@ -462,10 +464,10 @@ describe("무기종 규칙", () => {
     const shell = best(0.5);
     // 포격을 안 보면 회심 스킬이 들어감. 무기 슬롯은 포술·포탄 장전·공격적인 방어로 다 차서(2026-12-23) 방어구 회심 스킬로 확인
     expect(blade("약점 특효")).toBe(5);
-    expect(shell("약점 특효")).toBe(0);
     const d = best(DEFAULT_SHELL_SHARE.gunlance!);
     // 기본 비중(수련장 실측 0.6)에선 슈퍼회심·간파 없이 역습·완전 충전 쪽. 귀마개 2 필수로 슬롯이 줄면 싼 혼신·약점 특효는 남을 수 있음
-    for (const n of ["슈퍼회심", "간파"]) expect(d(n)).toBe(0);
+    // (비중 0.5 에선 약점 특효 3 조합과 0.03% 차이의 동점이라 기본 비중에서만 확인, 2026-12-23)
+    for (const n of ["슈퍼회심", "간파", "약점 특효"]) expect(d(n)).toBe(0);
     expect(d("역습")).toBe(3);
     expect(d("귀마개")).toBeGreaterThanOrEqual(2); // 건랜스 필수 (사용자 실전 경험 2026-12-18)
     // 남은 방어구 빈 슬롯은 연찬주 → 지속주로 채움 (최대 레벨까지)
