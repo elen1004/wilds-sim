@@ -33,6 +33,16 @@ const EDIT = cell("SCG_List03");
 const DECO_ITEM = (want: string) => `PNL_Group12/FSL_List01/Item_\\d+ \\{SELECT\\}[^\\n]*= \\d+ \\| ${esc(want)}`;
 const MYSET = cell("PNL_maysetMenu/SCL_List00");
 
+/**
+ * 장식품 BOX 목록의 줄(0~11)에 마우스를 올릴 y 후보 (1456×819 기준).
+ * 줄 하나 = 31.5, 첫 줄 가운데 = 258. 예전 값(248 + 34.5×줄)은 아래로 갈수록 밀려 10번째 줄에서 한 줄 건너뛰었다 (2026-12-23 회피주 멈춤 기록으로 다시 맞춤).
+ * 줄 높이보다 촘촘하게 위아래를 훑어서, 조금 어긋나도 옆줄까지는 빠짐없이 지나간다. 목록 밖은 뺀다.
+ */
+export function decoRowYs(row: number): number[] {
+  const center = 258 + 31.5 * row;
+  return [0, -12, 12, -24, 24, -36, 36].map((d) => Math.round(center + d)).filter((y) => y >= 244 && y <= 620);
+}
+
 /** 장착 Space. 이미 같은 장비를 끼고 있으면 누르지 않는다 (커서가 장착 중인 칸에서 Space = 벗기기, 2026-12-19 머리가 벗겨짐) */
 /** 상자 열기: 목록이 막 열린 직후엔 Space 가 씹힐 때가 있어(2026-12-20 4번째 세트 무기 상자) 한 번 더 누름.
  * 두 번째 Space 는 1.8초 뒤에야 누르므로 상자가 늦게 열려 안의 칸을 누를 일은 거의 없다 */
@@ -181,9 +191,7 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
         ],
       });
       steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080001 PNL_Group12\\)", missing: 1, target: page, next: "D", prev: "A", note: `목록 ${page}페이지` });
-      // 줄 위치는 마우스로: 아래 줄로 갈수록 어긋날 수 있어(2026-12-20 10번째 줄에서 한 줄 밀림) 예상 줄 → 위 → 아래 → 두 줄 위·아래 순으로 올려 본다
-      const rows = [0, -1, 1, -2, 2].map((k) => line - 1 + k).filter((r) => r >= 0 && r < 12);
-      steps.push({ do: "pick", x: 300, ys: rows.map((r) => Math.round(248 + 34.5 * r)), expect: DECO_ITEM(d.want), timeout: 0.7, note: `목록 ${line}번째 줄 ${d.want}` });
+      steps.push({ do: "pick", x: 300, ys: decoRowYs(line - 1), expect: DECO_ITEM(d.want), timeout: 0.7, note: `목록 ${line}번째 줄 ${d.want}` });
       steps.push({ do: "key", key: "Space", expect: `SCG_List03/${d.editIndex === 0 ? "ITM_\\w+" : `item${d.editIndex}`} \\{SELECT\\}[^\\n]*= ${esc(d.want)}`, timeout: 3, note: `${label} 장착` });
     }
     // 빼 오기는 아직 자동이 아니라 손으로: 실행 스크립트가 소리를 내고 기다렸다가, 사용자가 끝내면 편집 화면인지 확인하고 이어서 (2026-12-20)
