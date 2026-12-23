@@ -55,7 +55,11 @@ describe("대미지 공식", () => {
     const s = defaultDamageSettings();
     expect(uptimeOf(s, "enraged", "great-sword")).toBe(0.75);
     expect(uptimeOf(s, "adrenaline", "dual-blades")).toBe(0.75);
-    for (const kind of ["long-sword", "bow", "lance"] as const) expect(uptimeOf(s, "adrenaline", kind)).toBe(0.6);
+    for (const kind of ["long-sword", "bow"] as const) expect(uptimeOf(s, "adrenaline", kind)).toBe(0.6);
+    // 랜스는 교격·공격적인 방어 모두 80% (사용자 실사용 체감), 다른 가드 무기는 그대로 20%
+    expect(uptimeOf(s, "adrenaline", "lance")).toBe(0.8);
+    expect(uptimeOf(s, "guard", "lance")).toBe(0.8);
+    expect(uptimeOf(s, "guard", "gunlance")).toBe(0.2);
     expect(uptimeOf(s, "adrenaline", "great-sword")).toBe(0.3);
     expect(uptimeOf({ ...s, uptime: { adrenaline: 0.4 } }, "adrenaline", "lance")).toBe(0.4);
   });
@@ -424,6 +428,26 @@ describe("무기종 규칙", () => {
     expect(lv("공격")).toBeGreaterThanOrEqual(3);
   }, 60_000);
 
+  it("랜스·건랜스는 공격적인 방어 3 을 자동으로 넣고, 슬롯이 모자라면 그것만 뺀다 (사용자 2026-12-23)", () => {
+    const run = (name: string, extra: Partial<SearchInput> = {}) => {
+      const input: SearchInput = { ix, weaponId: wid(name), talismans: [], transcended: [], required: [], limit: 1, ...extra };
+      const out = search(input, solve);
+      const hit = out.hits[0];
+      if (!hit) return null;
+      expect(checkHit(input, hit)).toEqual([]);
+      const s = summarize(hit.build, ix).skills;
+      return (n: string) => s.find((x) => x.skillId === sid(n))?.level ?? 0;
+    };
+    for (const name of ["아티아 랜스 (R8)", "아티아 건랜스 (R8)"]) expect(run(name)!("공격적인 방어")).toBe(3);
+    // 무기 슬롯 3·2·1, 호석 없음: 포술 3·포탄 장전 2 와 함께 못 넣음 → 나머지 필수는 지키고 추천은 나온다
+    expect(run("대골총창", { yielding: "keep" })).toBeNull();
+    const small = run("대골총창")!;
+    expect(small("포술")).toBeGreaterThanOrEqual(3);
+    expect(small("포탄 장전")).toBeGreaterThanOrEqual(2);
+    expect(small("귀마개")).toBeGreaterThanOrEqual(2);
+    expect(small("공격적인 방어")).toBeLessThan(3);
+  }, 60_000);
+
   it("건랜스는 포격 비중만큼 회심 스킬 대신 공격력 스킬을 고른다", () => {
     const w = ix.weapon.get(wid("아티아 건랜스 (R8)"))!;
     const weapon = weaponStats(w, { attack: 250, affinity: 5, element: { type: "fire", value: 300 } });
@@ -435,8 +459,10 @@ describe("무기종 규칙", () => {
       return (n: string) => summary.skills.find((s) => s.skillId === sid(n))?.level ?? 0;
     };
     const blade = best(0);
-    expect(blade("슈퍼회심")).toBeGreaterThan(0); // 포격을 안 보면 회심 스킬이 들어감
     const shell = best(0.5);
+    // 포격을 안 보면 회심 스킬이 들어감. 무기 슬롯은 포술·포탄 장전·공격적인 방어로 다 차서(2026-12-23) 방어구 회심 스킬로 확인
+    expect(blade("약점 특효")).toBe(5);
+    expect(shell("약점 특효")).toBe(0);
     const d = best(DEFAULT_SHELL_SHARE.gunlance!);
     // 기본 비중(수련장 실측 0.6)에선 슈퍼회심·간파 없이 역습·완전 충전 쪽. 귀마개 2 필수로 슬롯이 줄면 싼 혼신·약점 특효는 남을 수 있음
     for (const n of ["슈퍼회심", "간파"]) expect(d(n)).toBe(0);

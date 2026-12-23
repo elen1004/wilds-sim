@@ -233,6 +233,8 @@ export function Search({ ix, profile, goBuilder }: Props) {
         {weaponRule(builderKind).required.length > 0 && (
           <p className="note">
             {WEAPON_KIND_LABEL[builderKind!]}은 {weaponRule(builderKind).required.map((r) => `${r.name} ${r.level}`).join(" · ")}을(를) 자동으로 넣고 찾아요.
+            {weaponRule(builderKind).required.some((r) => r.yields) &&
+              ` 슬롯이 모자라면 ${weaponRule(builderKind).required.filter((r) => r.yields).map((r) => r.name).join(" · ")}은(는) 빼고 찾아요.`}
           </p>
         )}
 

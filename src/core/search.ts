@@ -64,6 +64,11 @@ export type SearchInput = {
    * damage 와 함께면 "내성 합 min 이상" 조건만 걸고 대미지를 최대화한다.
    */
   resist?: { elements: ResKey[]; min?: number };
+  /**
+   * 무기종 필수 스킬 중 양보할 수 있는 것(RequiredSkill.yields)을 어떻게 할지.
+   * 없으면 넣고 찾되 불가능할 때만 뺀다. keep = 늘 넣음, skip = 늘 뺌 (여러 탐색을 같은 조건으로 비교할 때, settleRules)
+   */
+  yielding?: "keep" | "skip";
 };
 
 export type SearchHit = {
@@ -169,8 +174,8 @@ function skillIdsByName(ix: GameIndex, names: string[]): number[] {
 }
 
 /** 무기종 때문에 자동으로 들어가는 필수 스킬 (예: 건랜스 포술 3·포탄 장전 2) */
-export function weaponRequirements(ix: GameIndex, kind: WeaponKind | null): Requirement[] {
-  return weaponRule(kind).required.flatMap((r) => {
+export function weaponRequirements(ix: GameIndex, kind: WeaponKind | null, skipYielding = false): Requirement[] {
+  return weaponRule(kind).required.filter((r) => !(skipYielding && r.yields)).flatMap((r) => {
     const s = ix.data.skills.find((x) => x.name.ko === r.name);
     return s ? [{ skillId: s.id, level: r.level }] : [];
   });
@@ -180,7 +185,7 @@ function needsFor(input: SearchInput): Need[] {
   const { ix } = input;
   const out: Need[] = [];
   const all = [...input.required];
-  for (const r of weaponRequirements(ix, weaponKindOf(input))) {
+  for (const r of weaponRequirements(ix, weaponKindOf(input), input.yielding === "skip")) {
     const i = all.findIndex((x) => x.skillId === r.skillId);
     if (i < 0) all.push(r);
     else if (all[i].level < r.level) all[i] = r;
@@ -524,7 +529,8 @@ export function fillSpareSlots(ix: GameIndex, build: Build): boolean {
 export function checkHit(input: SearchInput, hit: SearchHit): string[] {
   const summary = summarize(hit.build, input.ix);
   const problems = [...summary.problems];
-  for (const r of needsFor(input)) {
+  // 양보할 수 있는 스킬은 빠져도 문제가 아님
+  for (const r of needsFor(input.yielding ? input : { ...input, yielding: "skip" })) {
     const level = r.bonus
       ? (summary.bonuses.find((b) => b.skillId === r.skillId)?.level ?? 0)
       : (summary.skills.find((s) => s.skillId === r.skillId)?.level ?? 0);
@@ -535,7 +541,24 @@ export function checkHit(input: SearchInput, hit: SearchHit): string[] {
 
 // ---------------- 탐색 ----------------
 
+const hasYielding = (input: SearchInput) =>
+  input.yielding === undefined && weaponRule(weaponKindOf(input)).required.some((r) => r.yields);
+
+/** 양보할 수 있는 무기종 규칙을 넣을지 뺄지 한 번 정해서, 이어지는 탐색들이 같은 조건을 쓰게 한다 */
+export function settleRules(input: SearchInput, solve: Solver): SearchInput {
+  if (!hasYielding(input)) return input;
+  const keep: SearchInput = { ...input, yielding: "keep" };
+  const possible = searchOnce({ ...keep, damage: undefined, limit: 1 }, solve).status === "ok";
+  return possible ? keep : { ...input, yielding: "skip" };
+}
+
 export function search(input: SearchInput, solve: Solver): SearchOutput {
+  const out = searchOnce(input, solve);
+  // 슬롯이 모자라 양보할 수 있는 필수 스킬(랜스·건랜스의 공격적인 방어)까지는 못 넣으면 빼고 다시
+  return out.status === "infeasible" && hasYielding(input) ? searchOnce({ ...input, yielding: "skip" }, solve) : out;
+}
+
+function searchOnce(input: SearchInput, solve: Solver): SearchOutput {
   if (input.damage) return searchDamage(input, solve);
   const started = Date.now();
   const { needs, resist } = withResist(input, needsFor(input), true);
@@ -611,7 +634,8 @@ export type TradeoffPoint = { min: number; hit: SearchHit };
  * 내성 ↔ 대미지: 대미지 최대 빌드의 내성부터 내성 최대까지 몇 단계로 "내성 N 이상에서 대미지 최대"를 푼다.
  * input 에 damage 와 resist.elements 가 있어야 한다. onProgress(끝낸 수, 전체)
  */
-export function resistTradeoff(input: SearchInput, solve: Solver, steps = 4, onProgress?: (done: number, total: number, partial: TradeoffPoint[]) => void): TradeoffPoint[] {
+export function resistTradeoff(given: SearchInput, solve: Solver, steps = 4, onProgress?: (done: number, total: number, partial: TradeoffPoint[]) => void): TradeoffPoint[] {
+  const input = settleRules(given, solve);
   if (!input.damage || !input.resist?.elements.length) throw new Error("대미지 설정과 속성이 필요해요");
   const elements = input.resist.elements;
   const total = steps + 2;
@@ -813,7 +837,8 @@ export type ExtraSkill = {
  * - 고른 스킬인데 조건 전체가 불가능할 때: 그 스킬만 낮추면 되면 best < current
  * onProgress(끝낸 수, 전체, 지금까지 찾은 것)
  */
-export function extraSkills(input: SearchInput, solve: Solver, onProgress?: (done: number, total: number, found: ExtraSkill[]) => void): ExtraSkill[] {
+export function extraSkills(given: SearchInput, solve: Solver, onProgress?: (done: number, total: number, found: ExtraSkill[]) => void): ExtraSkill[] {
+  const input = settleRules(given, solve);
   const { ix } = input;
   const base = needsFor(input);
   const sources = new Set<number>();
@@ -936,7 +961,12 @@ function talismanCovers(v: VirtualTalisman, c: VirtualTalisman): boolean {
  * 이 조건을 맞추려면 호석에 무엇이 붙어야 하나. 얻기 쉬운(약한) 요구부터 최대 limit 개.
  * 방어구·장식주는 자유, 무기는 고정. 보유 호석은 쓰지 않는다 (새로 얻을 호석을 찾는 것이므로).
  */
-export function neededTalismans(input: SearchInput, px: PoolIndex, solve: Solver, limit = 6): NeededOutput {
+export function neededTalismans(given: SearchInput, px: PoolIndex, solve: Solver, limit = 6): NeededOutput {
+  if (hasYielding(given)) {
+    const kept = neededTalismans({ ...given, yielding: "keep" }, px, solve, limit);
+    return kept.noTalismanNeeded || kept.options.length ? kept : neededTalismans({ ...given, yielding: "skip" }, px, solve, limit);
+  }
+  const input = given;
   const needs = needsFor(input);
   const none = search({ ...input, talismans: [], includeCrafted: false, limit: 1 }, solve);
   const owned = search({ ...input, limit: 1 }, solve);
