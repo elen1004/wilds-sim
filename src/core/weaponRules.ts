@@ -12,6 +12,15 @@ export const GUARD_WEAPONS: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
 /** 가드할 때만 효과가 있는 스킬 (한국어 이름) */
 const GUARD_SKILLS = ["공격적인 방어", "가드 성능", "가드 강화"];
 
+/**
+ * 추천할 때 회심률 상승을 쳐주지 않는 무기. 건랜스 (사용자 2026-12-23: "회심률 상승에 관한 건 다 필요없어").
+ * 순위 값에서만 빼고(damage.ts score), 화면에 보여 주는 기대 대미지에는 실제 회심률을 그대로 쓴다.
+ */
+export const AFFINITY_IGNORED: ReadonlySet<WeaponKind> = new Set<WeaponKind>(["gunlance"]);
+
+/** 회심률·회심 배율만 올리는 스킬 (한국어 이름). 도전자·공세처럼 공격력도 오르는 스킬은 넣지 않는다 */
+export const AFFINITY_SKILLS = ["간파", "슈퍼회심", "약점 특효", "혼신", "힘의 해방", "발도술【기】", "회심격【속성】"];
+
 /** 예리도가 있는 근접 무기 */
 const SHARP_WEAPONS: ReadonlySet<WeaponKind> = new Set<WeaponKind>([
   "great-sword", "long-sword", "sword-shield", "dual-blades", "hammer", "hunting-horn",
@@ -26,7 +35,7 @@ export type WeaponRule = {
   required: RequiredSkill[];
   /** 대미지 추천에서 이 중 하나는 꼭 들어가는 스킬 (원하는 스킬에 이 중 하나를 직접 골랐으면 그걸 따름) */
   oneOf: { name: string; level: number }[];
-  /** 이 무기에서는 아무 효과가 없는 스킬 */
+  /** 이 무기에서는 아무 효과가 없거나 추천에서 값을 쳐주지 않는 스킬 */
   useless: string[];
   /** 장식주끼리 원하는 스킬이 같으면 덤으로 붙어 있길 바라는 스킬 */
   preferred: string[];
@@ -68,7 +77,7 @@ export function weaponRule(kind: WeaponKind | null | undefined): WeaponRule {
   return {
     required: REQUIRED[kind] ?? [],
     oneOf: ONE_OF[kind] ?? [],
-    useless: GUARD_WEAPONS.has(kind) ? [] : GUARD_SKILLS,
+    useless: [...(GUARD_WEAPONS.has(kind) ? [] : GUARD_SKILLS), ...(AFFINITY_IGNORED.has(kind) ? AFFINITY_SKILLS : [])],
     preferred: SHARP_WEAPONS.has(kind) ? ["명검", "장인"] : [],
   };
 }

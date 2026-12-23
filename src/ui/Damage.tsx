@@ -1,6 +1,7 @@
 // M4 대미지: 빌더의 기대 대미지 패널, 계산 가정(가동률·육질·모션값·예리도) 설정. 설정은 탐색·호석 탭과 같이 쓴다.
 
 import { useMemo, useState } from "react";
+import { AFFINITY_IGNORED } from "../core/weaponRules.ts";
 import type { BuildSummary, GameIndex } from "../core/build.ts";
 import type { Condition, DamageResult, DamageSettings, SharpColor, WeaponStats } from "../core/damage.ts";
 import {
@@ -130,6 +131,11 @@ export function DamageSettingsEditor({
       {kind && elementFocusOf(settings, kind) !== 1 && (
         <p className="small muted">
           속성 우선도 ×{elementFocusOf(settings, kind)}: 추천 순서를 정할 때만 속성 대미지를 더 크게 쳐요. 그래서 기대 대미지가 조금 낮은 세팅이 위에 올 수 있어요 (계산 가정에서 1 로 하면 대미지 순).
+        </p>
+      )}
+      {kind && AFFINITY_IGNORED.has(kind) && (
+        <p className="small muted">
+          추천 순서를 정할 때 스킬로 오르는 회심률은 쳐주지 않아요 (간파·약점 특효·혼신 등). 화면의 기대 대미지에는 실제 회심률이 들어가서, 대미지가 조금 낮은 세팅이 위에 올 수 있어요.
         </p>
       )}
       <button type="button" className="link small" onClick={() => setOpen((o) => !o)}>

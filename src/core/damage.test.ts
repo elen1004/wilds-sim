@@ -10,6 +10,7 @@ import { CONDITIONS, DEFAULT_SHELL_SHARE, uptimeOf, ELEMENT_PER_MOTION, damageFr
 import { loadSolver } from "./highs.ts";
 import type { SearchInput, Solver } from "./search.ts";
 import { checkHit, search } from "./search.ts";
+import { AFFINITY_SKILLS } from "./weaponRules.ts";
 import { rankTalismans } from "./talismanTools.ts";
 
 const data = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "public", "data", "wilds-data.json"), "utf8")) as GameData;
@@ -450,24 +451,40 @@ describe("무기종 규칙", () => {
     expect(small("공격적인 방어")).toBeLessThan(3);
   }, 60_000);
 
-  it("건랜스는 포격 비중만큼 회심 스킬 대신 공격력 스킬을 고른다", () => {
+  it("건랜스 순위 값은 스킬로 오른 회심률을 빼고, 보여 주는 대미지에는 그대로 넣는다", () => {
+    const gl: WeaponStats = { ...plain, kind: "gunlance", affinity: 10 };
+    const none = damageFromLevels(di, gl, levels({}), exact);
+    const crit = damageFromLevels(di, gl, levels({ 간파: 5, 슈퍼회심: 5, "약점 특효": 5, 혼신: 3 }), exact);
+    expect(crit.score).toBeCloseTo(none.score, 9);
+    expect(crit.hit).toBeGreaterThan(none.hit);
+    expect(none.score).toBeCloseTo(none.hit, 9); // 무기 자체 회심률은 남김
+    // 도전자는 공격력 몫만 순위에 남는다
+    const agi = damageFromLevels(di, gl, levels({ 도전자: 5 }), exact);
+    expect(agi.score).toBeGreaterThan(none.score);
+    expect(agi.score).toBeLessThan(agi.hit);
+    // 다른 무기는 순위 값 = 대미지
+    const lance = damageFromLevels(di, { ...gl, kind: "lance" }, levels({ 간파: 5 }), exact);
+    expect(lance.score).toBeCloseTo(lance.hit, 9);
+  });
+
+  it("건랜스는 회심 스킬 대신 공격력 스킬을 고른다 (사용자 2026-12-23: 회심률 상승은 다 필요없음)", () => {
     const w = ix.weapon.get(wid("아티아 건랜스 (R8)"))!;
     const weapon = weaponStats(w, { attack: 250, affinity: 5, element: { type: "fire", value: 300 } });
     const builds: ReturnType<typeof summarize>[] = [];
+    const decos: number[][] = [];
     const best = (shellShare: number) => {
       const h = search({ ix, weaponId: w.id, talismans: [], transcended: [], required: [], damage: { weapon, settings: { ...defaultDamageSettings(), shellShare } }, limit: 1 }, solve).hits[0];
       const summary = summarize(h.build, ix);
       builds.push(summary);
+      decos.push([...h.build.weaponDecorations, ...ARMOR_PARTS.flatMap((p) => h.build.armor[p]?.decorations ?? [])].flatMap(decoSkills));
       return (n: string) => summary.skills.find((s) => s.skillId === sid(n))?.level ?? 0;
     };
-    const blade = best(0);
-    const shell = best(0.5);
-    // 포격을 안 보면 회심 스킬이 들어감. 무기 슬롯은 포술·포탄 장전·공격적인 방어로 다 차서(2026-12-23) 방어구 회심 스킬로 확인
-    expect(blade("약점 특효")).toBe(5);
+    best(0);
+    best(0.5);
     const d = best(DEFAULT_SHELL_SHARE.gunlance!);
-    // 기본 비중(수련장 실측 0.6)에선 슈퍼회심·간파 없이 역습·완전 충전 쪽. 귀마개 2 필수로 슬롯이 줄면 싼 혼신·약점 특효는 남을 수 있음
-    // (비중 0.5 에선 약점 특효 3 조합과 0.03% 차이의 동점이라 기본 비중에서만 확인, 2026-12-23)
-    for (const n of ["슈퍼회심", "간파", "약점 특효"]) expect(d(n)).toBe(0);
+    // 포격 비중과 상관없이 회심만 올리는 스킬은 쳐주지 않는다. 귀마개 2 등에 딸려 오는 방어구 스킬은 있을 수 있어 장식주로 끼웠는지를 본다
+    for (const b of decos) for (const id of b) expect(AFFINITY_SKILLS).not.toContain(ix.skill.get(id)!.name.ko);
+    for (const n of ["슈퍼회심", "간파", "약점 특효", "혼신"]) expect(d(n)).toBe(0);
     expect(d("역습")).toBe(3);
     expect(d("귀마개")).toBeGreaterThanOrEqual(2); // 건랜스 필수 (사용자 실전 경험 2026-12-18)
     // 남은 방어구 빈 슬롯은 연찬주 → 지속주로 채움 (최대 레벨까지)
@@ -477,7 +494,5 @@ describe("무기종 규칙", () => {
       expect(lv("아이템 사용 강화")).toBeLessThanOrEqual(3);
     }
     expect(d("연찬")).toBe(1);
-    expect(shell("슈퍼회심")).toBe(0);
-    expect(shell("완전 충전")).toBeGreaterThanOrEqual(blade("완전 충전"));
   }, 60_000);
 });
