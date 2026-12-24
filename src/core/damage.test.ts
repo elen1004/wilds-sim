@@ -59,10 +59,10 @@ describe("대미지 공식", () => {
     for (const kind of ["long-sword", "bow"] as const) expect(uptimeOf(s, "adrenaline", kind)).toBe(0.6);
     // 랜스는 교격·공격적인 방어 모두 80%, 건랜스는 공격적인 방어만 80% (사용자 실사용 체감), 다른 가드 무기는 그대로 20%
     expect(uptimeOf(s, "adrenaline", "lance")).toBe(0.4);
-    expect(uptimeOf(s, "guard", "lance")).toBe(0.5);
+    expect(uptimeOf(s, "guard", "lance")).toBe(0.6);
     expect(uptimeOf(s, "guard", "gunlance")).toBe(0.6);
     // 사용자가 잰 값에 맞춘 나머지 기본값 (2026-12-23)
-    expect((["stamina", "burst", "meal", "enraged"] as const).map((c) => uptimeOf(s, c, "lance"))).toEqual([0.5, 0.65, 0.65, 0.75]);
+    expect((["stamina", "burst", "meal", "enraged", "counter", "fullHealth", "bind"] as const).map((c) => uptimeOf(s, c, "lance"))).toEqual([0.6, 0.7, 0.65, 0.75, 0.35, 0.2, 0.4]);
     expect((["counter", "burst", "bind", "enraged"] as const).map((c) => uptimeOf(s, c, "gunlance"))).toEqual([0.8, 0.6, 0.45, 0.75]);
     expect(uptimeOf(s, "adrenaline", "gunlance")).toBe(0.35);
     expect(uptimeOf(s, "guard", "charge-blade")).toBe(0.2);
@@ -74,7 +74,7 @@ describe("대미지 공식", () => {
     const s = defaultDamageSettings();
     expect(uptimeOf(s, "fullHealth", "gunlance")).toBe(0.15);
     expect(uptimeOf(s, "redHealth", "gunlance")).toBe(0.55);
-    expect(uptimeOf(s, "fullHealth", "lance")).toBe(0.5);
+    expect(uptimeOf(s, "fullHealth", "sword-shield")).toBe(0.5);
     expect(uptimeOf({ ...s, uptime: { fullHealth: 0.8 } }, "fullHealth", "gunlance")).toBe(0.8);
   });
 
