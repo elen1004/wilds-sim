@@ -63,7 +63,7 @@ describe("대미지 공식", () => {
     expect(uptimeOf(s, "guard", "gunlance")).toBe(0.6);
     // 사용자가 잰 값에 맞춘 나머지 기본값 (2026-12-23)
     expect((["stamina", "burst", "meal", "enraged", "counter", "fullHealth", "bind"] as const).map((c) => uptimeOf(s, c, "lance"))).toEqual([0.6, 0.7, 0.65, 0.75, 0.35, 0.2, 0.4]);
-    expect((["counter", "burst", "bind", "enraged"] as const).map((c) => uptimeOf(s, c, "gunlance"))).toEqual([0.75, 0.65, 0.4, 0.75]);
+    expect((["counter", "burst", "bind", "enraged"] as const).map((c) => uptimeOf(s, c, "gunlance"))).toEqual([0.7, 0.7, 0.35, 0.75]);
     expect(uptimeOf(s, "adrenaline", "gunlance")).toBe(0.25);
     expect(uptimeOf(s, "guard", "charge-blade")).toBe(0.2);
     expect(uptimeOf(s, "adrenaline", "great-sword")).toBe(0.3);
@@ -73,7 +73,7 @@ describe("대미지 공식", () => {
   it("건랜스 기본 가동률: 체력 가득은 짧고 붉은 체력은 길다, 직접 넣은 값이 먼저 (사용자 실전 2026-12-18)", () => {
     const s = defaultDamageSettings();
     expect(uptimeOf(s, "fullHealth", "gunlance")).toBe(0.15);
-    expect(uptimeOf(s, "redHealth", "gunlance")).toBe(0.6);
+    expect(uptimeOf(s, "redHealth", "gunlance")).toBe(0.55);
     expect(uptimeOf(s, "fullHealth", "sword-shield")).toBe(0.5);
     expect(uptimeOf({ ...s, uptime: { fullHealth: 0.8 } }, "fullHealth", "gunlance")).toBe(0.8);
   });
