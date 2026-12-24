@@ -206,20 +206,23 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
   if (opts.slot) {
     const slot = opts.slot;
     const name = (opts.name ?? build.name).trim();
+    // 고른 번호가 차 있으면 같은 페이지에서 다음 빈칸을 찾는다. 몇 번에 등록될지 모르므로 뒤 단계는 번호를 고정하지 않는다
+    // (2026-12-24: 55번이 차 있어 56번에 등록됐는데 이름 확인이 55번을 기다리다 저장 전에 멈춤)
+    const mySetRow = (want: string) => `PNL_maysetMenu/SCL_List00/\\S+ \\{SELECT\\}[^\\n]*= ${want}\\| \\d+`;
     steps.push({ do: "key", key: "Shift", expect: "PNL_maysetMenu", note: "마이 세트 목록" });
     steps.push({ do: "page", match: "page (\\d+)/\\d+ \\(GUI080004", missing: 1, target: Math.ceil(slot / 10), next: "D", prev: "A", note: `마이 세트 ${Math.ceil(slot / 10)}페이지` });
     steps.push({ do: "seek", match: MYSET, target: (slot - 1) % 10, note: `${slot}번` });
-    steps.push({ do: "unless", match: `\\{SELECT\\}[^\\n]*= ------ \\| ${slot}\\b`, note: "빈칸 확인", steps: [{ do: "stop", note: `${slot}번이 빈칸이 아니에요` }] });
+    steps.push({ do: "until", key: "Down", match: mySetRow("------ "), max: 9 - ((slot - 1) % 10), note: `${slot}번부터 다음 빈칸 찾기` });
     steps.push({ do: "key", key: "R", expect: "GUI000007 [^\\n]*\\{SELECT\\}[^\\n]*= 장비 등록", note: "서브 메뉴" });
     steps.push({ do: "key", key: "Space", expect: "GUI000003 [^\\n]*= 네", note: "장비 등록 확인창" });
-    steps.push({ do: "key", key: "F", expect: `\\{SELECT\\}[^\\n]*= (?!------)[^\\n|]+\\| ${slot}\\b`, timeout: 3, note: "등록" });
+    steps.push({ do: "key", key: "F", expect: mySetRow("(?!------)[^\\n|]+"), timeout: 3, note: "등록" });
     steps.push({ do: "key", key: "R", expect: "GUI000007", note: "서브 메뉴" });
     steps.push({ do: "until", key: "Down", match: "GUI000007 [^\\n]*\\{SELECT\\}[^\\n]*= 명칭 변경", max: 6, note: "명칭 변경" });
     steps.push({ do: "key", key: "Space", after: 0.8, note: "명칭 변경 열기" });
     steps.push({ do: "unless", match: "input=", note: "안내창이 뜨면 F", steps: [{ do: "key", key: "F", expect: "input=", timeout: 2, note: "안내창 닫기" }] });
     steps.push({ do: "key", key: "BackSpace", times: 14, gap: 0.05, hold: 0.06, after: 0.3, note: "이름 지우기" });
     steps.push({ do: "type", text: name, expect: `input=${esc(name.slice(0, 6))}`, timeout: 2, note: `이름 입력: ${name}` });
-    steps.push({ do: "until", key: "Return", match: `\\{SELECT\\}[^\\n]*= ${esc(name.slice(0, 6))}[^\\n|]*\\| ${slot}\\b`, max: 4, note: "이름 확정 (IME 때문에 여러 번 필요할 수 있음)" });
+    steps.push({ do: "until", key: "Return", match: mySetRow(`${esc(name.slice(0, 6))}[^\\n|]*`), max: 4, note: "이름 확정 (IME 때문에 여러 번 필요할 수 있음)" });
     // 마이 세트 창이 떠 있는 동안에도 장비 칸 커서가 보이므로, 마이 세트 창이 사라진 것까지 확인한다
     steps.push({ do: "key", key: "Escape", expect: `^(?![\\s\\S]*PNL_maysetMenu)[\\s\\S]*${SLOT_LIST}`, note: "마이 세트 닫기" });
   }

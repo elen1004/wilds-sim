@@ -49,6 +49,18 @@ describe("실행 계획", () => {
     expect(notes).toContain("저장 끝 (약 13초)");
   });
 
+  it("고른 번호가 차 있으면 다음 빈칸에 등록하고, 등록·이름 확인은 번호를 가리지 않음 (2026-12-24: 55번이 차 있어 저장 전에 멈춤)", () => {
+    const row = (name: string, no: number) => `focus GUI080004 PNL_Group00/PNL_maysetMenu/SCL_List00/item${(no - 1) % 10} {SELECT} @0,325 = ${name} | ${no}\n`;
+    const re = (key: "match" | "expect", note: string) => new RegExp(String(plan.steps.find((s) => String(s.note).startsWith(note))?.[key]));
+    const blank = re("match", "48번부터 다음 빈칸 찾기");
+    expect([blank.test(row("앙심 건랜스", 48)), blank.test(row("------", 48)), blank.test(row("------", 49))]).toEqual([false, true, true]);
+    expect(plan.steps.find((s) => s.note === "48번부터 다음 빈칸 찾기")?.max).toBe(2); // 같은 페이지(41~50) 안에서만
+    const added = re("expect", "등록");
+    expect([added.test(row("------", 49)), added.test(row("마이 세트", 49))]).toEqual([false, true]);
+    const named = re("match", "이름 확정");
+    expect([named.test(row("마이 세트", 49)), named.test(row("테스트 세트", 49))]).toEqual([false, true]);
+  });
+
   it("정규식이 모두 올바름", () => {
     const all = JSON.stringify(plan.steps);
     for (const m of all.matchAll(/"(?:match|expect)":"((?:[^"\\]|\\.)*)"/g)) expect(() => new RegExp(JSON.parse(`"${m[1]}"`).replace(/\(\?!/g, "(?!"))).not.toThrow();
