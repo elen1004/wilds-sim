@@ -42,6 +42,15 @@ describe("실행 계획", () => {
     for (let row = 0; row < 12; row++) expect(rowAt(decoRowYs(row)[0])).toBe(row);
   });
 
+  it("호석 거르기 스킬은 예상 줄에 없으면 글자로 찾음 (2026-12-24: 용 내성 예상 줄이 완전 충전이라 멈춤)", () => {
+    const all = (steps: Record<string, unknown>[]): Record<string, unknown>[] => steps.flatMap((s) => [s, ...all((s.steps as Record<string, unknown>[]) ?? [])]);
+    const find = all(plan.steps).find((s) => s.note === "스킬 약점 특효 확인");
+    expect(find?.do).toBe("find");
+    const re = new RegExp(String(find?.match));
+    const row = (skill: string) => `focus GUI000027 PNL_Group01/FSL_List01/Item_11 {SELECT} @0,483 = ${skill}\n`;
+    expect([re.test(row("완전 충전")), re.test(row("약점 특효"))]).toEqual([false, true]);
+  });
+
   it("마이 세트 등록·저장 단계가 들어감", () => {
     expect(plan.steps.find((s) => s.note === "마이 세트 5페이지")?.target).toBe(5);
     expect(plan.steps.find((s) => s.note === "48번")?.target).toBe(7);

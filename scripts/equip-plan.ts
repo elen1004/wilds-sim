@@ -138,7 +138,8 @@ export function makeRunPlan(build: ExportedBuild, run: RunInfo, opts: { slot?: n
           ? [
               { do: "page", match: "page (\\d+)/\\d+ \\(GUI000027 PNL_Group01\\)", missing: 1, target: Math.floor(t.filterIndex / 16) + 1, next: "D", prev: "A", note: `스킬 목록 ${Math.floor(t.filterIndex / 16) + 1}페이지` },
               { do: "seek", match: "GUI000027 PNL_Group01/FSL_List01/Item_(\\d+) \\{SELECT\\}", target: t.filterIndex % 16, max: 20, note: `${(t.filterIndex % 16) + 1}번째 줄` },
-              { do: "wait", expect: `GUI000027 PNL_Group01/FSL_List01/Item_\\d+ \\{SELECT\\}[^\\n]*= ${esc(t.filterSkill)}( \\||\\r?\\n)`, timeout: 1, note: `스킬 ${t.filterSkill} 확인` },
+              // 예상 줄이 한두 줄 밀릴 때가 있어(2026-12-24 용 내성: 예상 12번째 줄이 완전 충전) 글자가 맞을 때까지 그 페이지를 아래로 훑고, 없으면 다음 페이지로
+              { do: "find", match: `GUI000027 PNL_Group01/FSL_List01/Item_\\d+ \\{SELECT\\}[^\\n]*= ${esc(t.filterSkill)}( \\||\\r?\\n)`, rowKey: "Down", pageKey: "D", rows: 16, pages: 9, note: `스킬 ${t.filterSkill} 확인` },
             ]
           : [{ do: "find", match: `GUI000027 PNL_Group01/FSL_List01/Item_\\d+ \\{SELECT\\}[^\\n]*= ${esc(t.filterSkill)}( \\||\\r?\\n)`, rowKey: "Down", pageKey: "D", rows: 16, pages: 9, note: `스킬 ${t.filterSkill}` }]),
         { do: "key", key: "Space", expect: `sort=${esc(t.filterSkill)}`, note: "거르기" },
